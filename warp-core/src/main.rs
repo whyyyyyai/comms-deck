@@ -95,6 +95,12 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "warp core".into(),
+                        // WARP_CORE_SCALE=1 draws at 1x on the 2x display: a
+                        // quarter of the pixels for the GPU (a test, 06:31).
+                        resolution: match std::env::var("WARP_CORE_SCALE").ok().and_then(|v| v.parse::<f32>().ok()) {
+                            Some(x) => bevy::window::WindowResolution::default().with_scale_factor_override(x.clamp(0.5, 4.0)),
+                            None => default(),
+                        },
                         // The Wayland app id: the scratchpad keeper places windows by it.
                         name: Some("warp-core".into()),
                         ..default()
@@ -155,6 +161,10 @@ fn health_log(
     acc.1 += dt;
     acc.2 = acc.2.max(dt);
     acc.3 += dt;
+    if dt > 0.25 && real.elapsed_secs() > 5.0 {
+        let shown = VISIBLE.load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("warp-core hitch: {:.0} ms frame, {}", dt * 1000.0, if shown { "shown" } else { "hidden" });
+    }
     if acc.3 < 60.0 {
         return;
     }
@@ -743,17 +753,35 @@ fn watch_visibility() {
 }
 
 /// After a start (a restart, an install), show the warp core in front once
-/// its window is up (Y, 06:19): focusing it opens its scratchpad if needed.
+/// its window is up (Y, 06:19). Hyprland 0.57 takes Lua dispatchers: the old
+/// `focuswindow class:...` form is a parse error there, which is why 1.36's
+/// version never worked. A scratchpad is opened the way Super+S does it.
 fn bring_forward() {
     for _ in 0..30 {
-        let up = hyprctl_json("clients")
-            .and_then(|c| c.as_array().map(|cs| cs.iter().any(|c| c["class"] == "warp-core")))
-            .unwrap_or(false);
-        if up {
-            let _ = std::process::Command::new("hyprctl").args(["dispatch", "focuswindow", "class:^(warp-core)$"]).output();
+        let clients = hyprctl_json("clients");
+        let monitors = hyprctl_json("monitors");
+        let ws = clients.as_ref().and_then(|c| {
+            c.as_array()?.iter().find(|c| c["class"] == "warp-core").and_then(|c| c["workspace"]["name"].as_str().map(String::from))
+        });
+        if let (Some(ws), Some(clients), Some(monitors)) = (ws, clients, monitors) {
+            if !shown(&clients, &monitors) {
+                if let Some(cmd) = show_dispatch(&ws) {
+                    let _ = std::process::Command::new("hyprctl").args(["dispatch", &cmd]).output();
+                }
+            }
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// The Lua dispatcher that shows workspace `ws`.
+fn show_dispatch(ws: &str) -> Option<String> {
+    let safe = |n: &str| n.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+    match ws.strip_prefix("special:") {
+        Some(name) if safe(name) => Some(format!("hl.dsp.workspace.toggle_special(\"{name}\")")),
+        Some(_) => None,
+        None => ws.parse::<i64>().ok().map(|n| format!("hl.dsp.focus({{ workspace = {n} }})")),
     }
 }
 
@@ -813,6 +841,15 @@ fn pace_frames(mods: Res<Mods>, mut winit: ResMut<WinitSettings>) {
     if winit.focused_mode != want.0 || winit.unfocused_mode != want.1 {
         winit.focused_mode = want.0;
         winit.unfocused_mode = want.1;
+    }
+}
+
+fn msaa_for(n: u32) -> bevy::render::view::Msaa {
+    use bevy::render::view::Msaa;
+    match n {
+        0 | 1 => Msaa::Off,
+        2 | 3 => Msaa::Sample2,
+        _ => Msaa::Sample4,
     }
 }
 
@@ -1242,6 +1279,7 @@ fn setup(
         Tonemapping::TonyMcMapface,
         Bloom { intensity: 0.28, ..Bloom::NATURAL },
         DebandDither::Enabled,
+        msaa_for(mods::Look::default().msaa),
     ));
 
     commands.insert_resource(load_logos(&mods::mods_dir().join("logos"), &mut images));
@@ -1356,6 +1394,7 @@ fn watch_mods(
     mut clear: ResMut<ClearColor>,
     mut winit: ResMut<WinitSettings>,
     mut bloom: Query<&mut Bloom>,
+    mut msaa: Query<&mut bevy::render::view::Msaa>,
     star_mats: Option<Res<StarMats>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut chat: ResMut<Chat>,
@@ -1384,6 +1423,12 @@ fn watch_mods(
                 winit.unfocused_mode = frame_mode(c.look.fps_unfocused);
                 for mut b in &mut bloom {
                     b.intensity = c.look.bloom;
+                }
+                for mut ms in &mut msaa {
+                    let want = msaa_for(c.look.msaa);
+                    if *ms != want {
+                        *ms = want;
+                    }
                 }
                 let sc = c.stars.colour;
                 if let Some(sm) = &star_mats {
@@ -3453,6 +3498,13 @@ mod tests {
     fn sixty_and_up_is_paced_by_vsync_not_a_timer() {
         assert_eq!(frame_mode(60.0), UpdateMode::Continuous);
         assert!(matches!(frame_mode(24.0), UpdateMode::Reactive { .. }));
+    }
+
+    #[test]
+    fn bringing_it_forward_speaks_hyprlands_lua() {
+        assert_eq!(show_dispatch("special:magic").as_deref(), Some("hl.dsp.workspace.toggle_special(\"magic\")"));
+        assert_eq!(show_dispatch("4").as_deref(), Some("hl.dsp.focus({ workspace = 4 })"));
+        assert_eq!(show_dispatch("special:a\")b"), None, "nothing odd reaches the Lua");
     }
 
     #[test]
