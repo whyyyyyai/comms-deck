@@ -2528,7 +2528,7 @@ fn draw_groups(
     layout: Res<Layout>,
     mods: Res<Mods>,
     mut gizmos: Gizmos,
-    mut labels: Query<(&GroupLabel, &mut Transform)>,
+    mut labels: Query<(&GroupLabel, &mut Transform, &mut Visibility)>,
 ) {
     let names = &deck.roster;
     let n = names.len().max(1) as f32;
@@ -2539,7 +2539,7 @@ fn draw_groups(
         .enumerate()
         .map(|(i, s)| (s.as_str(), std::f32::consts::FRAC_PI_2 - i as f32 / n * std::f32::consts::TAU - deck.orbit))
         .collect();
-    for (glabel, mut tf) in &mut labels {
+    for (glabel, mut tf, mut vis) in &mut labels {
         let members: Vec<f32> = mods
             .cfg
             .groups
@@ -2547,9 +2547,13 @@ fn draw_groups(
             .map(|v| v.iter().filter_map(|m| angle.get(m.as_str()).copied()).collect())
             .unwrap_or_default();
         if members.len() < 2 {
-            tf.translation.z = -10.0; // park the label off-scene
+            // Hidden, not just pushed back: a 2D camera still draws z = -10,
+            // so a removed group's label (solar-agents, t203) stayed on the
+            // ring until the seats next changed.
+            *vis = Visibility::Hidden;
             continue;
         }
+        *vis = Visibility::Inherited;
         let (a0, a1) = (members[0], *members.last().unwrap());
         let steps = 24;
         let pts: Vec<Vec2> = (0..=steps)
