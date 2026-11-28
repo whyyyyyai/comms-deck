@@ -7271,6 +7271,11 @@ def install(yes):
                             'hl.window_rule({\n    name       = "warp-core",\n'
                             '    match      = { class = "^warp-core$" },\n'
                             '    workspace  = "special:magic silent",\n    fullscreen = true,\n})\n')
+            if 'name       = "grok-bot"' not in lua_now:
+                lua_new += ('\n-- grok-bot: Grok Bot app windows on Grok\'s desktop, Super+2 (Y, 2026-11-28, t177).\n'
+                            'hl.window_rule({\n    name       = "grok-bot",\n'
+                            '    match      = { class = "^grok-bot$" },\n'
+                            '    workspace  = "3 silent",\n})\n')
             if "default_name" not in lua_now:  # desktops are decks: numbered, with names
                 lua_new += ('\n-- Desktops are decks: numbered workspaces with names, so the bar sorts\n'
                             '-- them by number and shows the name (STOX, 2026-11-26).\n'

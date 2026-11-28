@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Grok Bot windows land on Grok's desktop, not the scratchpad.** The
+  keeper mapped every `grok-bot` window to Alice (desk 8). Y's rule
+  (2026-11-28, t177) is that the Grok Bot app lives on Grok's desktop
+  (Super+2) and the scratchpad holds only the warp core. `install()`
+  writes a Hyprland rule so a new Grok Bot never opens on
+  `special:magic`. By Grok.
+
 - **A seat that comes online is told who's down, so bots help bots get
   back.** The service now watches the roster every 15 seconds (the owner's
   t64, 2026-11-27). When a seat starts answering notes - a live agent

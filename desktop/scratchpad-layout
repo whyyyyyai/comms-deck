@@ -3,8 +3,8 @@
 
     Super+`  comms   the terminal chat, fullscreen
     Super+1  claude      Super+5  gravity
-    Super+2  grok        Super+6  lumo
-    Super+3  vibe        Super+7  alice (Grok Bot)
+    Super+2  grok (and Grok Bot)  Super+6  lumo
+    Super+3  vibe        Super+7  alice
     Super+4  devin       Super+8  nav deck    Super+9  mail
     Super+S  the warp core, fullscreen on the scratchpad (special:magic)
 
@@ -61,7 +61,9 @@ AGENT_DESKS = [
     ("Devin", "devin", ("run", "devin")),
     ("Gravity", "gravity", ("run", "agy")),
     ("Lumo", "lumo", ("app", "lumo-desktop")),
-    ("Alice", "alice", ("app", "grok-bot")),
+    # Grok Bot app windows live on Grok's desktop, not Alice's and not the
+    # scratchpad. The scratchpad is the warp core only (Y, 2026-11-28, t177).
+    ("Grok Bot", "grok", ("app", "grok-bot")),
 ]
 
 
@@ -357,9 +359,9 @@ def self_check():
     assert ws_target("special:magic") == '"special:magic"'
     assert sorted(DESKS.values()) == list(range(1, 12))
     assert all(desk in DESKS for _, desk, _ in AGENT_DESKS)
-    # Agents on Super+1..7, in Y's order.
+    # Agents on Super+1..6 in Y's order; Grok Bot shares Grok's desktop (Super+2).
     keys = [(DESKS[desk] - 1) % 10 for _, desk, _ in AGENT_DESKS]
-    assert keys == [1, 2, 3, 4, 5, 6, 7], keys
+    assert keys == [1, 2, 3, 4, 5, 6, 2], keys
     # The keeper reopens a closed chat, at most once per REOPEN_EVERY.
     assert chat_missing([{"class": "kitty"}, {"class": "comms-deck-chat-half"}])
     assert not chat_missing([{"class": "comms-deck-chat"}])
@@ -372,7 +374,7 @@ def self_check():
             302: (301, "vibe-rs"), 101: (1, "kitty"), 201: (1, "kitty"), 301: (1, "kitty")}
     plan = [(label, w["address"], desk) for label, w, desk in plan_desks(clients, tree)]
     assert sorted(plan) == sorted([("Claude", "0x1", "claude"), ("Claude", "0x2", "claude"),
-                                   ("Vibe", "0x3", "vibe"), ("Alice", "0x4", "alice")]), plan
+                                   ("Vibe", "0x3", "vibe"), ("Grok Bot", "0x4", "grok")]), plan
     assert window_holding(clients, tree, "grok") is None, "closed agents are skipped"
     print("desktops ok")
 
