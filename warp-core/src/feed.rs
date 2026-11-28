@@ -170,19 +170,26 @@ fn program() -> String {
     std::env::var("COMMS_DECK_BIN").unwrap_or_else(|_| "comms-deck".into())
 }
 
-/// The owner seat answers to owner, y and stox; the screen calls it Y.
+/// The owner seat answers to owner, y, stox and earth (Y renamed his
+/// planet Earth, 2026-11-28); the screen calls it Earth.
 pub fn seat_id(name: &str) -> String {
     match name.trim().to_lowercase().as_str() {
-        "owner" | "y" | "stox" => "owner".into(),
+        "owner" | "y" | "stox" | "earth" => "owner".into(),
         other => other.into(),
     }
 }
 
-/// Seats in the service's order (its `rank`), hidden ones left out.
+/// Seats that never appear on the warp core, though they stay seats on the
+/// deck and in the chat (Y, 2026-11-28 23:21: "Alice SHOULD NOT be on the
+/// warp core", t200).
+pub const OFF_CORE: &[&str] = &["alice"];
+
+/// Seats in the service's order (its `rank`), hidden and OFF_CORE ones left out.
 pub fn parse_status(v: &Value) -> Vec<SeatInfo> {
     let Some(map) = v.get("seats").and_then(Value::as_object) else { return Vec::new() };
     let mut seats: Vec<(Vec<i64>, SeatInfo)> = map
         .iter()
+        .filter(|(name, _)| !OFF_CORE.contains(&name.as_str()))
         .filter(|(_, s)| s.get("hidden").and_then(Value::as_bool) != Some(true))
         .map(|(name, s)| {
             let rank = s
@@ -670,11 +677,12 @@ mod tests {
             "grok": {"shown": "away", "rank": [5, 12], "waiting": 12},
             "claude": {"shown": "busy", "rank": [1, 0], "waiting": 0},
             "codex": {"shown": "away", "rank": [6, 0], "hidden": true},
+            "alice": {"state": "busy", "rank": [2, 0], "hidden": false},
             "owner": {"state": "ready", "rank": [0, 0]}
         }});
         let seats = parse_status(&v);
         let names: Vec<_> = seats.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["owner", "claude", "grok"]);
+        assert_eq!(names, ["owner", "claude", "grok"], "hidden codex and OFF_CORE alice are left out");
         assert_eq!(seats[0].shown, "ready", "state stands in when shown is missing");
         assert_eq!(seats[2].waiting, 12);
     }

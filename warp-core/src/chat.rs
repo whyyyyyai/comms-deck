@@ -81,6 +81,8 @@ fn words_with_prefix(text: &str, mark: char) -> Vec<String> {
             "mercury" => "vibe".into(),
             "saturn" => "codex".into(),
             "venus" => "devin".into(),
+            "earth" => "owner".into(),
+            "mars" => "grok".into(),
             _ => name,
         });
     }

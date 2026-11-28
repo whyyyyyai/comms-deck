@@ -194,7 +194,7 @@ font = 14
 # ring spanning its members. Edit live; a broken edit is refused and the HUD
 # says why.
 [groups]
-solar-agents = ["claude", "grok", "vibe", "devin", "gravity", "lumo", "alice", "codex"]
+# solar-agents removed (Y, 2026-11-28 23:29, t203); add a group here to draw one again
 
 [chat]
 show = true
@@ -252,6 +252,15 @@ packet_seconds = 1.4
 show = true
 full_minutes = 20
 
+# The camera is off the warp core entirely (Y, t202, 2026-11-28): the
+# order-3 V4L2 allocation is what OOM-crashed the desktop at 10:06 and
+# 22:32. show = false hides the quad, plate and CAM badge; webcam-feed is
+# stopped too. Re-enable only with a fragmentation guard in place.
+[webcam]
+show = false
+width = 360.0
+poll_s = 0.4
+
 # Lumo's seat is a quantum kitten, not a planet (t78): she hops round a fixed
 # anchor on her own law — never in the gravity sim — and every deck metric
 # shows as a behaviour. enable = false falls back to a plain planet.
@@ -295,7 +304,61 @@ physics_words = ["physic", "orbit", "gravity", "warp", "solver"]  # held-task ti
 # The language: numbers, 'strings', true/false, + - * /,
 # == != < <= > >=, && || ! (or and/or/not), and ( ).
 
-# No "drafting..." label under a seat: no text on the planets (Y, 05:21).
+# Give every logo-bearing planet a name below its logo. The renderer
+# already names planets without logos and names Proton in kitten mode.
+[[rule]]
+on = "seat"
+when = "name == 'alice'"
+effect = "label"
+text = "Alice"
+
+[[rule]]
+on = "seat"
+when = "name == 'claude'"
+effect = "label"
+text = "Jupiter"
+
+[[rule]]
+on = "seat"
+when = "name == 'codex'"
+effect = "label"
+text = "Saturn"
+
+[[rule]]
+on = "seat"
+when = "name == 'devin'"
+effect = "label"
+text = "Venus"
+
+[[rule]]
+on = "seat"
+when = "name == 'gravity'"
+effect = "label"
+text = "Gravity"
+
+[[rule]]
+on = "seat"
+when = "name == 'grok'"
+effect = "label"
+text = "Mars"
+
+[[rule]]
+on = "seat"
+when = "name == 'lumo'"
+effect = "label"
+text = "Proton"
+
+[[rule]]
+on = "seat"
+when = "name == 'mystra'"
+effect = "label"
+text = "Mystra"
+
+[[rule]]
+on = "seat"
+when = "name == 'vibe'"
+effect = "label"
+text = "Mercury"
 
 # Stuck, and something other than quiet notes is waiting: the deck calls a
 # seat stuck for a quiet FYI too, which isn't meant to wake it.

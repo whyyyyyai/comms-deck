@@ -17,7 +17,7 @@
 //! the HUD says why (mods.rs).
 //!
 //! The chat panel on the right shows the notes and has a chat box that
-//! sends as Y (chat.rs), the one thing the warp core does rather than reads.
+//! sends as Earth (chat.rs), the one thing the warp core does rather than reads.
 //! Everything else only reads what the service writes (feed.rs), so closing
 //! it changes nothing, and the terminal deck, chat included, keeps working
 //! without it. The stars take the crew's colours in proportion to how their
@@ -1339,8 +1339,10 @@ fn ring_radius(scene: Vec2, cfg: &mods::PhysicsCfg) -> f32 {
 /// adds for this one (t18). No planet is ever lost over the screen's edge:
 /// past the margin it is reflected back in, keeping `bounce` of its speed.
 /// Inside `min_radius` nothing falls further in: the planet skims the
-/// singularity and keeps circling.
-fn step_body(body: &mut Body, busy: bool, turning: f32, scene: Vec2, dt: f32, cfg: &mods::PhysicsCfg, pull: Vec2) {
+/// singularity and keeps circling. `orbit_scale` shrinks the ring a planet
+/// is pulled onto (Mercury's closer orbit to Sol, Y via alice 2026-11-28);
+/// a scaled planet holds its ring even while idle.
+fn step_body(body: &mut Body, busy: bool, turning: f32, scene: Vec2, dt: f32, cfg: &mods::PhysicsCfg, pull: Vec2, orbit_scale: f32) {
     let dt = dt.min(0.1); // a stall mustn't fling anything
     let p = body.pos;
     let r = p.length().max(1.0);
@@ -1354,8 +1356,8 @@ fn step_body(body: &mut Body, busy: bool, turning: f32, scene: Vec2, dt: f32, cf
     // circle that fits inside the walls. Until now thrust beat the pull
     // all the way out, so a busy planet rode the screen's edge and bounced.
     let half = scene * 0.5;
-    let ring = ring_radius(scene, cfg);
-    let lift = if busy { cfg.ring_pull * (ring - r) } else { -cfg.drift };
+    let ring = (ring_radius(scene, cfg) * orbit_scale).max(cfg.min_radius);
+    let lift = if busy || orbit_scale < 1.0 { cfg.ring_pull * (ring - r) } else { -cfg.drift };
     // Radial speed is damped for every planet, so a kick from a note, a
     // contact or a neighbour's pull settles back onto a circle instead of
     // swinging in and out for ever.
@@ -1746,7 +1748,8 @@ fn seat_index(seat: &str) -> u8 {
         "codex" => 78,
         "vibe" => 203,
         "devin" => 141,
-        "owner" => 220,
+        // Earth (Y, 2026-11-28): the owner is green now, not gold.
+        "owner" => 46,
         "push-courier" => 245,
         other => (140 + other.chars().map(|c| c as u32).sum::<u32>() % 40) as u8,
     }
@@ -1793,12 +1796,13 @@ fn mix3(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
 
 fn label_for(name: &str) -> String {
     match name {
-        "owner" => "Y".into(),
+        "owner" => "Earth".into(),
         "lumo" => "Proton".into(),
         "claude" => "Jupiter".into(),
         "vibe" => "Mercury".into(),
         "codex" => "Saturn".into(),
         "devin" => "Venus".into(),
+        "grok" => "Mars".into(),
         _ => name.into(),
     }
 }
@@ -2387,6 +2391,16 @@ fn seat_roster<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     all
 }
 
+/// A seat's orbit radius as a share of the common ring's. Mercury and Venus
+/// use approximate ratios to Earth's orbital radius.
+fn orbit_scale(name: &str) -> f32 {
+    match name {
+        "vibe" => 0.4,
+        "devin" => 0.72,
+        _ => 1.0,
+    }
+}
+
 /// The orbit's speed in radians a second: a slow drift when quiet, faster
 /// with traffic, and a hard swing in warp.
 fn orbit_speed(cfg: &mods::OrbitCfg, notes_10min: usize, warp: f32, spin: f32) -> f32 {
@@ -2528,7 +2542,7 @@ fn draw_groups(
     layout: Res<Layout>,
     mods: Res<Mods>,
     mut gizmos: Gizmos,
-    mut labels: Query<(&GroupLabel, &mut Transform)>,
+    mut labels: Query<(&GroupLabel, &mut Transform, &mut Visibility)>,
 ) {
     let names = &deck.roster;
     let n = names.len().max(1) as f32;
@@ -2539,7 +2553,7 @@ fn draw_groups(
         .enumerate()
         .map(|(i, s)| (s.as_str(), std::f32::consts::FRAC_PI_2 - i as f32 / n * std::f32::consts::TAU - deck.orbit))
         .collect();
-    for (glabel, mut tf) in &mut labels {
+    for (glabel, mut tf, mut vis) in &mut labels {
         let members: Vec<f32> = mods
             .cfg
             .groups
@@ -2547,9 +2561,13 @@ fn draw_groups(
             .map(|v| v.iter().filter_map(|m| angle.get(m.as_str()).copied()).collect())
             .unwrap_or_default();
         if members.len() < 2 {
-            tf.translation.z = -10.0; // park the label off-scene
+            // Hidden, not just pushed back: a 2D camera still draws z = -10,
+            // so a removed group's label (solar-agents, t203) stayed on the
+            // ring until the seats next changed.
+            *vis = Visibility::Hidden;
             continue;
         }
+        *vis = Visibility::Inherited;
         let (a0, a1) = (members[0], *members.last().unwrap());
         let steps = 24;
         let pts: Vec<Vec2> = (0..=steps)
@@ -2682,11 +2700,11 @@ fn layout_seats(
     // crew's context pool.
     let shares = context_shares(&deck.seats);
     let pc = &mods.cfg.physics;
-    let gathered: Vec<(Body, bool, f32)> = nodes
+    let gathered: Vec<(Body, bool, f32, f32)> = nodes
         .iter()
         .map(|(_, node, _)| {
             let busy = deck.seat(&node.name).is_some_and(|s| s.shown == "busy");
-            (node.body, busy, body_mass(&shares, &node.name))
+            (node.body, busy, body_mass(&shares, &node.name), orbit_scale(&node.name))
         })
         .collect();
     let masses: Vec<f32> = gathered.iter().map(|g| g.2).collect();
@@ -2697,7 +2715,7 @@ fn layout_seats(
     let ry = layout.scene.y * 0.30;
     let mut bodies: Vec<Body> = gathered.iter().map(|g| g.0).collect();
     for (i, body) in bodies.iter_mut().enumerate() {
-        step_body(body, gathered[i].1, turning, layout.scene, dt, pc, pull[i]);
+        step_body(body, gathered[i].1, turning, layout.scene, dt, pc, pull[i], gathered[i].3);
     }
     resolve_contacts(&mut bodies, pc.contact, pc.restitution);
     for (i, (_, mut node, mut tf)) in nodes.iter_mut().enumerate() {
@@ -4855,7 +4873,7 @@ fn draw_chat(
                 Err(e) => (e, true),
             },
             None if !chat.focus => ("keys drive the ring (Tab: back to typing)".into(), false),
-            None => ("Enter sends as Y | Esc clears | Tab: ring keys | F1-F3 tabs".into(), false),
+            None => ("Enter sends as Earth | Esc clears | Tab: ring keys | F1-F3 tabs".into(), false),
         };
         let t: String = t.chars().take(120).collect();
         if text.0 != t {
@@ -5047,7 +5065,7 @@ mod tests {
         let (mut lo, mut hi) = (r, r);
         let (mut went_down, mut went_left) = (false, false);
         for _ in 0..5400 {
-            step_body(&mut b, false, 0.0, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
+            step_body(&mut b, false, 0.0, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, 1.0);
             lo = lo.min(b.pos.length());
             hi = hi.max(b.pos.length());
             went_down |= b.pos.y < -100.0;
@@ -5107,7 +5125,7 @@ mod tests {
             for _ in 0..(120 * 60) {
                 let pull = mutual_pulls(&b, &masses, &cfg);
                 for (i, body) in b.iter_mut().enumerate() {
-                    step_body(body, busy, 0.1, scene, 1.0 / 60.0, &cfg, pull[i]);
+                    step_body(body, busy, 0.1, scene, 1.0 / 60.0, &cfg, pull[i], 1.0);
                 }
                 resolve_contacts(&mut b, cfg.contact, cfg.restitution);
                 for i in 0..b.len() {
@@ -5135,7 +5153,7 @@ mod tests {
             let mut sum = 0.0;
             let mut lo = f32::MAX;
             for _ in 0..600 {
-                step_body(&mut b, busy, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
+                step_body(&mut b, busy, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, 1.0);
                 let r = b.pos.length();
                 sum += r;
                 lo = lo.min(r);
@@ -5149,7 +5167,7 @@ mod tests {
         // Even one that sank all the way in climbs back out to the ring.
         let mut sunken = Body { pos: Vec2::new(0.0, cfg.min_radius), vel: Vec2::new(9.0, 0.0) };
         for _ in 0..(60 * 60) {
-            step_body(&mut sunken, true, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
+            step_body(&mut sunken, true, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, 1.0);
         }
         let ring = ring_radius(scene, &cfg);
         assert!((sunken.pos.length() - ring).abs() < 15.0, "it climbs to the ring: {} vs {ring}", sunken.pos.length());
@@ -5191,7 +5209,7 @@ mod tests {
             ] {
                 let mut b = start;
                 for _ in 0..(90 * 60) {
-                    step_body(&mut b, true, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
+                    step_body(&mut b, true, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, 1.0);
                 }
                 // The next half minute: on the ring, round, off the walls.
                 let (mut lo, mut hi) = (f32::MAX, 0.0f32);
@@ -5199,7 +5217,7 @@ mod tests {
                 let mut turned = 0.0;
                 let mut last = a0;
                 for _ in 0..(30 * 60) {
-                    step_body(&mut b, true, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
+                    step_body(&mut b, true, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, 1.0);
                     let r = b.pos.length();
                     lo = lo.min(r);
                     hi = hi.max(r);
@@ -5219,6 +5237,29 @@ mod tests {
     }
 
     #[test]
+    fn a_scaled_orbit_holds_a_smaller_ring_even_while_idle() {
+        // Mercury's closer orbit to Sol (Y via alice): a seat with an
+        // orbit_scale under 1 is pulled onto that share of the ring and
+        // holds it whether or not it's busy; everyone else is untouched.
+        let cfg = mods::PhysicsCfg::default();
+        let scene = Vec2::new(1280.0, 800.0);
+        let ring = ring_radius(scene, &cfg);
+        let mut mercury = Body { pos: Vec2::new(ring, 0.0), vel: Vec2::new(0.0, -(cfg.gravity / ring).sqrt()) };
+        let mut venus = mercury;
+        let mut earth = mercury;
+        for _ in 0..(90 * 60) {
+            step_body(&mut mercury, false, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, orbit_scale("vibe"));
+            step_body(&mut venus, false, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, orbit_scale("devin"));
+            step_body(&mut earth, false, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, orbit_scale("owner"));
+        }
+        let mr = mercury.pos.length();
+        let vr = venus.pos.length();
+        let er = earth.pos.length();
+        assert!(mr < ring * 0.6, "Mercury falls well inside the shared ring {ring:.0}, at {mr:.0}");
+        assert!(mr < vr && vr < er, "expected Mercury ({mr:.0}), Venus ({vr:.0}), then Earth ({er:.0})");
+    }
+
+    #[test]
     fn a_planet_never_falls_in_the_core_or_off_the_screen() {
         let cfg = mods::PhysicsCfg::default();
         let scene = Vec2::new(1280.0, 800.0);
@@ -5226,7 +5267,7 @@ mod tests {
         // whatever sideways motion it had.
         let mut falling = Body { pos: Vec2::new(200.0, 0.0), vel: Vec2::new(-80.0, 30.0) };
         for _ in 0..1200 {
-            step_body(&mut falling, false, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
+            step_body(&mut falling, false, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, 1.0);
         }
         assert!(falling.pos.length() >= cfg.min_radius - 0.5, "stops at the floor: {}", falling.pos.length());
         // Flung at the screen's edge: reflected back into the scene.
@@ -5236,7 +5277,7 @@ mod tests {
         let wall = scene.y * 0.5 - cfg.edge_margin;
         let mut bounced = None;
         for _ in 0..600 {
-            step_body(&mut flung, false, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
+            step_body(&mut flung, false, 0.1, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, 1.0);
             assert!(flung.pos.y <= wall + 0.5, "never over the edge: {}", flung.pos.y);
             if bounced.is_none() && flung.pos.y >= wall - 1e-3 {
                 bounced = Some(flung.vel.y);
@@ -5247,7 +5288,7 @@ mod tests {
         // Whatever happens, a planet stays inside the scene's margins.
         let mut wild = Body { pos: Vec2::new(-500.0, 300.0), vel: Vec2::new(600.0, -600.0) };
         for _ in 0..3600 {
-            step_body(&mut wild, true, 1.5, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
+            step_body(&mut wild, true, 1.5, scene, 1.0 / 60.0, &cfg, Vec2::ZERO, 1.0);
         }
         assert!(wild.pos.x.abs() <= scene.x * 0.5 && wild.pos.y.abs() <= scene.y * 0.5);
     }
@@ -5413,7 +5454,7 @@ mod tests {
         assert!(card.starts_with("Mercury | busy for 1m"));
         assert!(card.contains("2 waiting, oldest 1h 20m"));
         assert!(card.contains("ctx 45% | 5h - | week -"));
-        assert!(card.contains("-> Y  1m ago") && card.contains("<- Jupiter  1m ago"));
+        assert!(card.contains("-> Earth  1m ago") && card.contains("<- Jupiter  1m ago"));
         assert!(!card.contains("grok"), "other seats' notes aren't on it");
         assert!(hover_card(&deck, "nobody", 0.0).is_none());
     }
@@ -5486,11 +5527,11 @@ mod tests {
             });
         }
         let text: String = chat_spans(&notes, 0, 60).into_iter().map(|(t, _)| t).collect();
-        assert_eq!(text, "03:00 Jupiter -> all  note 0\n03:01 Y -> Mercury, Venus  note 1\n03:02 Mercury -> Y  (quiet) note 2");
+        assert_eq!(text, "03:00 Jupiter -> all  note 0\n03:01 Earth -> Mercury, Venus  note 1\n03:02 Mercury -> Earth  (quiet) note 2");
         let back: String = chat_spans(&notes, 1, 60).into_iter().map(|(t, _)| t).collect();
         assert!(back.ends_with("note 1"), "scrolled back one note");
         let capped: String = chat_spans(&notes, 0, 1).into_iter().map(|(t, _)| t).collect();
-        assert_eq!(capped, "03:02 Mercury -> Y  (quiet) note 2");
+        assert_eq!(capped, "03:02 Mercury -> Earth  (quiet) note 2");
     }
 
     #[test]
@@ -5538,7 +5579,7 @@ mod tests {
         rows.push_back(Activity { time: 1000.0, seat: "vibe".into(), state: "busy".into(), doing: "note from Y: hi\u{2026}".into() });
         rows.push_back(Activity { time: 1090.0, seat: "owner".into(), state: "idle".into(), doing: String::new() });
         let text: String = activity_spans(&rows, 0, 80, 1100.0).into_iter().map(|(t, _)| t).collect();
-        assert_eq!(text, "     1m Mercury busy  note from Y: hi...\n    10s Y idle");
+        assert_eq!(text, "     1m Mercury busy  note from Y: hi...\n    10s Earth idle");
         let mut notes = VecDeque::new();
         notes.push_back(Notice { time: 40.0, text: "Note from claude \u{2014} done".into() });
         let text: String = notice_spans(&notes, 0, 50, 100.0).into_iter().map(|(t, _)| t).collect();
