@@ -124,6 +124,7 @@ fn main() {
                     tooltip,
                     chat_results,
                     draw_chat,
+                    frame_probe,
                 )
                     .chain(),
             )
@@ -2757,6 +2758,24 @@ fn draw_chat(
         }
         colour.0 = if err { Color::srgb(1.0, 0.45, 0.4) } else { Color::srgb(0.5, 0.56, 0.68) };
         tf.translation = Vec3::new(left + pad, bottom + 12.0 + line_h + 8.0, 10.0);
+    }
+}
+
+/// Frame-time probe for WARP_CORE_FPS=1 runs: prints fps, mean and worst
+/// frame time every 5 s. Off unless asked, so it costs nothing live.
+fn frame_probe(real: Res<Time<Real>>, mut acc: Local<(u32, f32, f32, f32)>, mut on: Local<Option<bool>>) {
+    let on = *on.get_or_insert_with(|| std::env::var_os("WARP_CORE_FPS").is_some());
+    if !on {
+        return;
+    }
+    let ms = real.delta_secs() * 1000.0;
+    acc.0 += 1;
+    acc.1 += ms;
+    acc.2 = acc.2.max(ms);
+    acc.3 += real.delta_secs();
+    if acc.3 >= 5.0 {
+        eprintln!("warp-core: {:.1} fps, avg {:.1} ms, worst {:.1} ms", acc.0 as f32 / acc.3, acc.1 / acc.0 as f32, acc.2);
+        *acc = (0, 0.0, 0.0, 0.0);
     }
 }
 
