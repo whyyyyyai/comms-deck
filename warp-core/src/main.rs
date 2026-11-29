@@ -2628,14 +2628,20 @@ fn layout_seats(
         .filter(|n| !(kitten_on && n.as_str() == kitten_view::SEAT))
         .cloned()
         .collect();
+    // Static seats (Y, t208) never take a ring slot: the ring closes up
+    // without them, and they are pinned to the top right of the scene
+    // (world coords run -scene/2 .. +scene/2, so the corner is half() - m).
+    let ring: Vec<String> = roster
+        .iter()
+        .filter(|n| !feed::STATIC_TOP_RIGHT.contains(&n.as_str()))
+        .cloned()
+        .collect();
     let mut pos: HashMap<String, (Vec2, f32)> =
-        ring_positions(&roster, layout.scene, deck.orbit).into_iter().filter(|(n, _)| names.contains(n)).collect();
-    // Static seats (Y, t208): pinned to the top right of the scene, never on
-    // the orbit, whatever the ring is doing.
+        ring_positions(&ring, layout.scene, deck.orbit).into_iter().filter(|(n, _)| names.contains(n)).collect();
     for n in feed::STATIC_TOP_RIGHT {
         if names.contains(&n.to_string()) {
             let m = 70.0;
-            pos.insert(n.to_string(), (Vec2::new(layout.scene.x - m, layout.scene.y - m), 1.0));
+            pos.insert(n.to_string(), (layout.half() - Vec2::splat(m), 1.0));
         }
     }
     deck.roster = roster;
@@ -2740,7 +2746,7 @@ fn layout_seats(
         // always render at the top right, at rest, in front of the core.
         if feed::STATIC_TOP_RIGHT.contains(&node.name.as_str()) {
             let m = 70.0;
-            node.body.pos = Vec2::new(layout.scene.x - m, layout.scene.y - m);
+            node.body.pos = layout.half() - Vec2::splat(m);
             node.body.vel = Vec2::ZERO;
             node.depth = 1.0;
         }

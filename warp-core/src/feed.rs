@@ -179,8 +179,8 @@ pub fn seat_id(name: &str) -> String {
     }
 }
 
-/// Seats that never appear on the warp core, though they stay seats on the
-/// Seats that never join the orbit ring (t200, superseded for alice by t208).
+/// Seats that never join the orbit ring. Empty since t208 kept alice in the
+/// feed; the list stays for any seat the owner wants off the core entirely.
 pub const OFF_CORE: &[&str] = &[];
 
 /// Seats pinned to the top right of the scene instead of orbiting (Y, t208:
