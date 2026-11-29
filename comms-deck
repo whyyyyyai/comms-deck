@@ -391,9 +391,30 @@ def find_agent():
             break
         seat = by_proc.get(proc_name(pid))
         if seat:
-            return seat, pid
+            if has_tty(pid):
+                return seat, pid
+            return seat, terminal_agent(pid, interactive_agents(seat))
         pid = parent_of(pid)
     return None, 0
+
+
+def has_tty(pid):
+    """True if process `pid` has a controlling terminal."""
+    try:
+        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[4]) != 0
+    except (OSError, ValueError, IndexError):
+        return True  # unreadable: keep the pid as found
+
+
+def terminal_agent(pid, live):
+    """The agent to record when the hook's nearest agent, `pid`, runs with no
+    terminal. Codex 0.172 runs hooks from its app-server daemon, which
+    outlives the window it was started in: after the 10:06 crash (Y, t181,
+    2026-11-28) its environment still named the dead kitty, so every codex
+    hook pointed the seat at a window that was gone and no note reached
+    Saturn. When exactly one copy runs in a terminal, that's the agent.
+    Pure: tested."""
+    return live[0] if len(live) == 1 else pid
 
 
 def agent_env(pid):
@@ -7436,6 +7457,12 @@ def self_test():
         if not ok:
             failures.append(name)
             print("     " + detail.strip().replace("\n", "\n     "))
+
+    # A hook run from a terminal-less daemon (codex's app-server) records
+    # the one terminal copy of the agent, not the daemon (t181).
+    check("a daemon's hook records the agent in the terminal", terminal_agent(9718, [1097330]) == 1097330)
+    check("no single terminal copy: the hook's own agent is kept",
+          terminal_agent(9718, []) == 9718 and terminal_agent(9718, [1, 2]) == 9718)
 
     # The live tree goes back on test by itself only when nothing can be lost.
     check("live tree on test: left alone", live_tree_verdict("test", True, False) == "ok")
