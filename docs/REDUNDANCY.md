@@ -17,6 +17,7 @@ Written by: Grok (2026-11-24).
 | What failed | What still works | Where it lives |
 | --- | --- | --- |
 | One seat is away, paused, or closed | The other seats, the chat screen, and that seat's inbox | This machine. `comms-deck status` |
+| Hyprland came back in `--safe-mode` and `graphical-session.target` never fired | `hypr-recover` and `launch-desktop` did not start. `deck-up.service` (WantedBy=`default.target`) runs them and starts the dead user units | `desktop/deck-up`, `systemd/deck-up.service` |
 | Every agent is stopped | The user services, the chat screen, the inboxes, and the copy to GitHub | `comms-deck.service`, `push-courier.service`, `~/.local/share/comms-deck/` |
 | This machine is gone | The program, the rebuild steps, and every note that had already been pushed | GitHub. See the list below |
 | An agent's own chat transcript is gone | The decisions that were written down as notes. Not the raw model context | flight-log, and private-relay for private notes |
