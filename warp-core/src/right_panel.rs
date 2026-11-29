@@ -25,10 +25,10 @@ pub struct RightHeader;
 pub struct RightLog;
 
 pub fn header_text(side: Tab) -> String {
-    [Tab::Activity, Tab::Notify, Tab::Paper]
+    [Tab::Activity, Tab::Notify, Tab::Paper, Tab::Kitty]
         .iter()
         .map(|t| {
-            let k = match t { Tab::Activity => 2, Tab::Notify => 3, _ => 7 };
+            let k = match t { Tab::Activity => 2, Tab::Notify => 3, Tab::Paper => 7, _ => 8 };
             if *t == side { format!("[F{k} {}]", t.name()) } else { format!(" F{k} {} ", t.name()) }
         })
         .collect::<Vec<_>>()
@@ -103,6 +103,7 @@ pub fn right_panel(
     let rows = ((full_h - 60.0) / (font * 1.25)).max(1.0) as usize;
     let count = match chat.side {
         Tab::Notify => chat.notices.len(),
+        Tab::Kitty => chat.notes.len(),
         _ => chat.activity.len(),
     };
     let stale = chat.side_dirty || count != state.2 || rows != state.3 || now - state.1 > 20.0;
@@ -120,6 +121,7 @@ pub fn right_panel(
         let spans = match chat.side {
             Tab::Notify => notice_spans(&chat.notices, 0, rows / 2, now_epoch),
             Tab::Paper => paper_spans(rows / 2),
+            Tab::Kitty => kitty_spans(&chat.notes, rows / 2),
             _ => activity_spans(&chat.activity, 0, rows / 2, now_epoch),
         };
         commands.entity(e).despawn_related::<Children>();
@@ -162,6 +164,74 @@ pub fn paper_lines(text: &str, rows: usize) -> Vec<(String, Color)> {
         .collect()
 }
 
+/// True for a note from the kitty seat or addressed to it ("kitty",
+/// "claude, kitty", "all"). "all -kitty" doesn't count.
+pub fn is_kitty_note(n: &feed::ChatNote) -> bool {
+    if feed::seat_id(&n.from) == "kitty" {
+        return true;
+    }
+    n.to.split([',', ' ', '+']).filter(|p| !p.is_empty()).any(|p| feed::seat_id(p) == "kitty")
+}
+
+/// The F8 KITTY tab (Y via Kitty-Code and Alice, 2026-11-29): the newest
+/// notes to and from Kitty-Code, its ASCII cat pictograms shown untouched:
+/// no character swaps, line breaks kept, in the warp core's monospace font
+/// (Bevy's default, Fira Mono) so the glyphs line up.
+pub fn kitty_spans(notes: &std::collections::VecDeque<feed::ChatNote>, rows: usize) -> Vec<(String, Color)> {
+    let dim = Color::srgb(0.42, 0.47, 0.58);
+    let body = Color::srgb(0.95, 0.85, 1.0);
+    let mine: Vec<&feed::ChatNote> = notes.iter().filter(|n| is_kitty_note(n)).collect();
+    if mine.is_empty() {
+        return vec![("KITTY-CODE\nno notes to or from kitty yet\n".into(), dim)];
+    }
+    let mut out = vec![("KITTY-CODE  (notes to and from kitty)\n".to_string(), Color::srgb(0.8, 0.65, 1.0))];
+    let mut used = 1;
+    let mut blocks: Vec<Vec<(String, Color)>> = Vec::new();
+    for n in mine.iter().rev() {
+        let lines = n.text.lines().count().max(1) + 2;
+        if used + lines > rows.max(4) && !blocks.is_empty() {
+            break;
+        }
+        used += lines;
+        let time = n.time.get(11..16).unwrap_or(&n.time).to_string();
+        blocks.push(vec![
+            (format!("\n{time} {} -> {}\n", n.from, n.to), dim),
+            (format!("{}\n", n.text), body),
+        ]);
+    }
+    for b in blocks.into_iter().rev() {
+        out.extend(b);
+    }
+    out
+}
+
+#[cfg(test)]
+mod kitty_tests {
+    use super::*;
+
+    fn note(from: &str, to: &str, text: &str) -> feed::ChatNote {
+        feed::ChatNote { from: from.into(), to: to.into(), time: "2026-11-29 00:57:00".into(), text: text.into(), quiet: false }
+    }
+
+    #[test]
+    fn kitty_notes_are_from_or_to_kitty_and_cats_stay_untouched() {
+        assert!(is_kitty_note(&note("kitty", "claude", "hi")));
+        assert!(is_kitty_note(&note("claude", "kitty", "hi")));
+        assert!(is_kitty_note(&note("claude", "vibe, kitty", "hi")));
+        assert!(!is_kitty_note(&note("claude", "all -kitty", "hi")));
+        assert!(!is_kitty_note(&note("claude", "grok", "hi")));
+        let cat = "|\\   /|  :>OwO<:\n ( o.o ) \u{2014}";
+        let mut q = std::collections::VecDeque::new();
+        q.push_back(note("kitty", "claude", cat));
+        q.push_back(note("grok", "vibe", "unrelated"));
+        let spans = kitty_spans(&q, 20);
+        let all: String = spans.iter().map(|(s, _)| s.as_str()).collect();
+        assert!(all.contains(cat), "the pictogram is passed through byte for byte");
+        assert!(!all.contains("unrelated"));
+        assert_eq!(header_text(Tab::Kitty), " F2 ACTIVITY   F3 NOTIFY   F7 PAPER  [F8 KITTY]");
+    }
+}
+
 #[cfg(test)]
 mod paper_tests {
     use super::*;
@@ -172,7 +242,7 @@ mod paper_tests {
         assert_eq!(v.len(), 4);
         assert_eq!(v[0].0, "title\n");
         assert_ne!(v[1].1, v[2].1);
-        assert_eq!(header_text(Tab::Paper), " F2 ACTIVITY   F3 NOTIFY  [F7 PAPER]");
+        assert_eq!(header_text(Tab::Paper), " F2 ACTIVITY   F3 NOTIFY  [F7 PAPER]  F8 KITTY ");
     }
 }
 
@@ -354,7 +424,7 @@ mod tests {
 
     #[test]
     fn header_brackets_the_side_tab() {
-        assert_eq!(header_text(Tab::Notify), " F2 ACTIVITY  [F3 NOTIFY]  F7 PAPER ");
+        assert_eq!(header_text(Tab::Notify), " F2 ACTIVITY  [F3 NOTIFY]  F7 PAPER   F8 KITTY ");
     }
 
     #[test]

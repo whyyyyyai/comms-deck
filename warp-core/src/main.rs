@@ -866,6 +866,9 @@ enum Tab {
     Notify,
     /// F7: the paper trader's live scorecard (Y, 2026-11-29 00:03).
     Paper,
+    /// F8: notes to and from the kitty seat, Kitty-Code (Y via Kitty-Code
+    /// and Alice, 2026-11-29 00:57).
+    Kitty,
 }
 
 impl Tab {
@@ -876,6 +879,7 @@ impl Tab {
             Tab::Activity => "ACTIVITY",
             Tab::Notify => "NOTIFY",
             Tab::Paper => "PAPER",
+            Tab::Kitty => "KITTY",
         }
     }
 }
@@ -4420,6 +4424,10 @@ fn chat_input(
                 set_tab(&mut chat, Tab::Paper);
                 continue;
             }
+            KeyCode::F8 => {
+                set_tab(&mut chat, Tab::Kitty);
+                continue;
+            }
             KeyCode::PageUp => {
                 chat.scroll = (chat.scroll + 5).min(n);
                 chat.dirty = true;
@@ -4849,6 +4857,7 @@ fn draw_chat(
                 Tab::Activity => activity_spans(&chat.activity, chat.scroll, rows, now_epoch),
                 Tab::Notify => notice_spans(&chat.notices, chat.scroll, rows, now_epoch),
                 Tab::Paper => right_panel::paper_spans(rows),
+                Tab::Kitty => right_panel::kitty_spans(&chat.notes, rows),
             };
             commands.entity(e).with_children(|p| {
                 for (text, colour) in spans {
