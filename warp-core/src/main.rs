@@ -2628,7 +2628,7 @@ fn layout_seats(
         .filter(|n| !(kitten_on && n.as_str() == kitten_view::SEAT))
         .cloned()
         .collect();
-    let pos: HashMap<String, (Vec2, f32)> =
+    let mut pos: HashMap<String, (Vec2, f32)> =
         ring_positions(&roster, layout.scene, deck.orbit).into_iter().filter(|(n, _)| names.contains(n)).collect();
     // Static seats (Y, t208): pinned to the top right of the scene, never on
     // the orbit, whatever the ring is doing.
