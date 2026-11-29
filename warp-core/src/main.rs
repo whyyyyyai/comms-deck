@@ -471,14 +471,14 @@ fn webcam(
             WebcamQuad,
             Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
             MeshMaterial2d(view.material.clone().unwrap()),
-            Transform::from_xyz(0.0, 0.0, 5.0),
+            Transform::from_xyz(0.0, 0.0, 8.1),
             Visibility::Hidden,
         ));
         commands.spawn((
             WebcamPlate,
             Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
-            MeshMaterial2d(colours.add(Color::srgb(0.02, 0.025, 0.05))),
-            Transform::from_xyz(0.0, 0.0, 4.9),
+            MeshMaterial2d(colours.add(Color::srgb(0.06, 0.08, 0.14))),
+            Transform::from_xyz(0.0, 0.0, 8.0),
             Visibility::Hidden,
         ));
         let badge_bg = colours.add(Color::srgb(0.1, 0.14, 0.28));
@@ -486,7 +486,7 @@ fn webcam(
             WebcamBtn,
             Mesh2d(meshes.add(Rectangle::new(58.0, 22.0))),
             MeshMaterial2d(badge_bg),
-            Transform::from_xyz(0.0, 0.0, 6.0),
+            Transform::from_xyz(0.0, 0.0, 8.5),
             Visibility::Hidden,
         ));
         commands.spawn((
@@ -495,7 +495,7 @@ fn webcam(
             TextFont { font_size: FontSize::Px(11.0), ..default() },
             TextColor(Color::srgb(0.75, 0.85, 1.0)),
             Anchor::CENTER,
-            Transform::from_xyz(0.0, 0.0, 6.1),
+            Transform::from_xyz(0.0, 0.0, 8.6),
             Visibility::Hidden,
         ));
     }
@@ -567,6 +567,7 @@ fn webcam(
                     h = spot.size.y;
                     tf.translation.x = spot.centre.x;
                     tf.translation.y = spot.centre.y;
+                    tf.translation.z = 8.1;
                     tf.scale = Vec3::new(w, h, 1.0);
                 }
                 if let Some(mh) = &view.material {
@@ -603,6 +604,7 @@ fn webcam(
         *vis = if on_screen && !feed { Visibility::Inherited } else { Visibility::Hidden };
         tf.translation.x = cx;
         tf.translation.y = cy;
+        tf.translation.z = 8.0;
         tf.scale = Vec3::new(w, h, 1.0);
     }
     let badge_c = Vec2::new(cx - w * 0.5 + 12.0 + 29.0, cy + h * 0.5 - 12.0 - 11.0);
@@ -625,7 +627,7 @@ fn webcam(
     // In the left column the ring's own HUD stays put. Only an in-frame
     // feed (no left column) pushes that text down.
     view.shown_h = if on_screen && spot.in_frame { h } else { 0.0 };
-    if view.shown_h > 0.0 {
+    if on_screen {
         gizmos.rect_2d(
             Isometry2d::from_translation(Vec2::new(cx, cy)),
             Vec2::new(w + 8.0, h + 8.0),
