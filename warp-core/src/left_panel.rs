@@ -443,7 +443,9 @@ pub fn left_panel(
             t.0 = text;
         }
         tf.translation.x = x0 + 14.0;
-        tf.translation.y = h.y - 14.0;
+        // The webcam sits at the top of this column (t193). The header
+        // starts under it. A hidden camera (show = false) pushes nothing.
+        tf.translation.y = h.y - 14.0 - webcam_under(&layout, &mods);
     }
     // netwatch's file, read every 5 s.
     let now = real.elapsed_secs();
@@ -487,7 +489,7 @@ pub fn left_panel(
     for (entity, mut tf, mut vis) in &mut tasks_text {
         *vis = if on_rows { Visibility::Inherited } else { Visibility::Hidden };
         tf.translation.x = x0 + 14.0;
-        tf.translation.y = h.y - 50.0;
+        tf.translation.y = h.y - 50.0 - webcam_under(&layout, &mods);
         let Some(slot) = scroll_slot.filter(|_| on_rows) else { continue };
         let snapshot_changed = rows.tasks != deck.tasks
             || (left.tab == LeftTab::Crew && rows.seats != deck.seats);
@@ -535,12 +537,55 @@ pub fn left_panel(
 
 /// Where the floating SYSTEM and TASKS texts go, and whether they show:
 /// inside the panel on their tab when it's on, where they always were when off.
-pub fn place(layout: &Layout, left: &Left, tab: LeftTab, old: Vec2) -> (Vec2, bool) {
+/// `under` is how far the system text drops so the webcam can sit above it.
+pub fn place(layout: &Layout, left: &Left, tab: LeftTab, old: Vec2, under: f32) -> (Vec2, bool) {
     if layout.left <= 0.0 {
         return (old, true);
     }
     let h = layout.half();
-    (Vec2::new(-h.x - layout.left + 14.0, h.y - 50.0), left.tab == tab && tab != LeftTab::Tasks)
+    let drop = if tab == LeftTab::System { under.max(0.0) } else { 0.0 };
+    (Vec2::new(-h.x - layout.left + 14.0, h.y - 50.0 - drop), left.tab == tab && tab != LeftTab::Tasks)
+}
+
+/// How far the system text drops while the webcam is on, in world units.
+pub fn webcam_under(layout: &Layout, mods: &Mods) -> f32 {
+    webcam_place(layout.scene, layout.left, mods.cfg.webcam.show, mods.cfg.webcam.width, mods.cfg.webcam.width * 0.75).under
+}
+
+/// Where the webcam quad sits: centre, size, and the drop for the text
+/// under it. With a left column it is out of the ring, at the top of that
+/// column, above the system panel (Y, t193). With no column it stays at
+/// the scene's top-left, and `in_frame` tells the HUD to drop below it.
+pub struct CamSpot {
+    pub centre: Vec2,
+    pub size: Vec2,
+    pub under: f32,
+    pub in_frame: bool,
+}
+
+pub fn webcam_place(scene: Vec2, left_w: f32, show: bool, w: f32, h: f32) -> CamSpot {
+    let w = w.max(40.0);
+    let h = if h > 1.0 { h } else { w * 0.75 };
+    let half = scene * 0.5;
+    if show && left_w > 80.0 {
+        let margin = 8.0;
+        let ww = (left_w - 2.0 * margin).clamp(40.0, w);
+        let hh = h * ww / w;
+        let x0 = -half.x - left_w;
+        CamSpot {
+            centre: Vec2::new(x0 + margin + ww * 0.5, half.y - margin - hh * 0.5),
+            size: Vec2::new(ww, hh),
+            under: hh + margin,
+            in_frame: false,
+        }
+    } else {
+        CamSpot {
+            centre: Vec2::new(-half.x + 18.0 + w * 0.5, half.y - 14.0 - h * 0.5),
+            size: Vec2::new(w, h),
+            under: 0.0,
+            in_frame: show,
+        }
+    }
 }
 
 /// The warp core's default font has no middle dot, ellipsis or en dash
@@ -554,6 +599,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn webcam_sits_above_the_system_panel_and_out_of_the_ring() {
+        let scene = Vec2::new(1400.0, 900.0);
+        let left = 420.0;
+        let spot = webcam_place(scene, left, true, 360.0, 270.0);
+        let half = scene * 0.5;
+        let right = spot.centre.x + spot.size.x * 0.5;
+        assert!(right < -half.x, "the feed stays left of the ring, got right edge {right}");
+        let top = spot.centre.y + spot.size.y * 0.5;
+        assert!((top - (half.y - 8.0)).abs() < 0.1, "the feed is at the top of the column");
+        let system_y = half.y - 50.0 - spot.under;
+        let bottom = spot.centre.y - spot.size.y * 0.5;
+        assert!(system_y < bottom, "system text starts under the feed");
+        assert!(!spot.in_frame);
+    }
+
+    #[test]
+    fn a_hidden_webcam_does_not_push_the_system_panel() {
+        let spot = webcam_place(Vec2::new(1400.0, 900.0), 420.0, false, 360.0, 270.0);
+        assert_eq!(spot.under, 0.0);
+        assert!(!spot.in_frame);
+    }
+
     fn context_window_labels_distinguish_zero_and_unknown() {
         let mut seat = SeatInfo::default();
         assert_eq!(context_line(&seat), "Context unavailable");
