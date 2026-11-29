@@ -74,7 +74,9 @@
 #      - An app seat that lives in the Grok Bot window has no hook. The service
 #        reads that chat through the app's debugging port, which has to be on
 #        127.0.0.1, and types a waiting note when the seat is idle, the
-#        composer is empty and the window is not focused. The Send button is
+#        composer is empty and the window is not focused. The focus read uses
+#        whichever Hyprland socket still answers, so a signature left from
+#        before a desktop restart does not block the note. The Send button is
 #        what submits; Enter does not. New replies are filed as notes. An
 #        app seat in some other program (lumo) counts as connected only while
 #        a `comms-deck mcp` child is running as that seat.
@@ -263,11 +265,17 @@ SEATS = tuple(AGENTS) + APP_SEATS + ("owner",)
 # named.
 OWNER_NAME = "Y"
 OWNER_ALIASES = ("y", "stox")   # lowercase tokens that name the owner
+# Display names only. The seat id stays the mailbox, hook and process name
+# (Y, 2026-11-28: this seat shows as Mars).
+DISPLAY_NAMES = {"grok": "Mars"}
+SEAT_ALIASES = {"mars": "grok"}
 
 
 def shown_name(seat):
     """How a seat is named on screens and in notes: the owner is Y."""
-    return OWNER_NAME if seat == "owner" else seat.title()
+    if seat == "owner":
+        return OWNER_NAME
+    return DISPLAY_NAMES.get(seat, seat.title())
 
 # The repos the notes are copied to. A missing clone just means no copy.
 PUBLIC_REPO = Path(setting("PUBLIC_REPO") or HOME / "flight-log")
@@ -433,14 +441,32 @@ def interactive_agents(seat):
     return found
 
 
+def on_a_terminal(pid):
+    """True if `pid` has a controlling terminal.
+
+    Codex's app-server daemon is also named codex and has no terminal. It
+    must not pin the seat, or the live window stays off the warp core
+    (Y, t190)."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return int(fields[4]) != 0
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def agent_alive(seat, pid):
     """True if `pid` is still `seat`'s agent. A bare pid check isn't enough:
     after a reboot or a closed terminal the number can belong to some other
-    process, and the seat then sat idle with its window gone (Y, t21)."""
+    process, and the seat then sat idle with its window gone (Y, t21).
+    A same-named daemon with no terminal does not count either (t190)."""
     if not (pid and pid_alive(pid)):
         return False
     want = AGENTS.get(seat)
-    return not want or proc_name(pid) == want
+    if want and proc_name(pid) != want:
+        return False
+    if want and not on_a_terminal(pid):
+        return False
+    return True
 
 
 def load_seat(seat):
@@ -468,6 +494,65 @@ def load_seat(seat):
 _windows_cache = {"at": 0.0, "classes": None}
 
 
+def hypr_runtime_dir():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(runtime) / "hypr"
+
+
+def hypr_signatures(root=None):
+    """Instance signatures whose hyprctl socket is still there.
+
+    The service keeps the signature it was started with, and a reload
+    (os.execv) does not pick up a new one. After a desktop restart the old
+    directory has no .socket.sock, hyprctl exits 4, and that failed read used
+    to look like the Grok Bot window was focused. Only a directory that still
+    has .socket.sock is asked.
+    """
+    root = Path(root) if root is not None else hypr_runtime_dir()
+
+    def live(name):
+        return bool(name) and (root / name / ".socket.sock").is_socket()
+
+    found = []
+    inherited = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or ""
+    if live(inherited):
+        found.append(inherited)
+    try:
+        entries = [p for p in root.iterdir() if p.is_dir() and live(p.name)]
+    except OSError:
+        entries = []
+    entries.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for entry in entries:
+        if entry.name not in found:
+            found.append(entry.name)
+    return found
+
+
+def hyprctl_json(args, timeout=2):
+    """Parsed JSON from hyprctl, or None when no live instance answers.
+
+    Each live signature is tried. The first one that returns JSON wins,
+    including an empty object (no focused window).
+    """
+    for signature in hypr_signatures():
+        env = os.environ.copy()
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = signature
+        try:
+            result = subprocess.run(
+                ["hyprctl", *args],
+                capture_output=True, text=True, timeout=timeout, env=env,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if result.returncode != 0 or not (result.stdout or "").strip():
+            continue
+        try:
+            return json.loads(result.stdout)
+        except ValueError:
+            continue
+    return None
+
+
 def window_classes(now=None):
     """The classes of the windows open on the Hyprland desktop, or None when
     Hyprland can't be asked (no session, no hyprctl). Cached for 3 s: the
@@ -476,12 +561,9 @@ def window_classes(now=None):
     if now - _windows_cache["at"] < 3.0:
         return _windows_cache["classes"]
     classes = None
-    try:
-        out = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=3)
-        if out.returncode == 0:
-            classes = {c.get("class", "") for c in json.loads(out.stdout or "[]")}
-    except (OSError, ValueError, subprocess.SubprocessError):
-        classes = None
+    data = hyprctl_json(["clients", "-j"], timeout=3)
+    if isinstance(data, list):
+        classes = {c.get("class", "") for c in data}
     _windows_cache.update(at=now, classes=classes)
     return classes
 
@@ -694,6 +776,8 @@ def send(sender, to, text, quiet=False, private=False):
             continue
         token = re.sub(rf"^(-?)({'|'.join(map(re.escape, OWNER_ALIASES))})$",
                        r"\1owner", token)  # Y (or the older stox) is the owner
+        token = re.sub(rf"^(-?)({'|'.join(map(re.escape, SEAT_ALIASES))})$",
+                       lambda m: m.group(1) + SEAT_ALIASES[m.group(2)], token)
         (excludes if token.startswith("-") else names).append(token.lstrip("-"))
     names = list(dict.fromkeys(names))
     excludes = list(dict.fromkeys(excludes))
@@ -2177,15 +2261,15 @@ def write_app_usage(seat, usage):
 
 
 def app_window_focused():
-    """True when the Grok Bot window is focused, or when focus can't be read."""
-    try:
-        result = subprocess.run(["hyprctl", "activewindow", "-j"],
-                                capture_output=True, text=True, timeout=2)
-        if result.returncode != 0 or not result.stdout.strip():
-            return True
-        return json.loads(result.stdout).get("class") == "grok-bot"
-    except (OSError, subprocess.SubprocessError, ValueError):
+    """True when the Grok Bot window is focused, or when focus can't be read.
+
+    An empty object is a real answer (nothing is focused) and does not block
+    delivery. None means every live Hyprland socket failed, so the note waits.
+    """
+    data = hyprctl_json(["activewindow", "-j"])
+    if not isinstance(data, dict):
         return True
+    return data.get("class") == "grok-bot"
 
 
 def grok_bot_open():
@@ -3324,7 +3408,9 @@ AVAILABILITY = {"ready": 0, "busy": 1, "stuck": 3, "draft in box": 3,
 def seat_title(seat, online=False):
     """A seat's display name. Easter egg (the owner, 2026-11-26): Gravity is
     Gravity while offline and Antigravity while it's online."""
-    return "Antigravity" if seat == "gravity" and online else seat.title()
+    if seat == "gravity" and online:
+        return "Antigravity"
+    return DISPLAY_NAMES.get(seat, seat.title())
 
 
 def availability(seat, state, now=None, snap=None):
@@ -4482,14 +4568,17 @@ def route(text):
     "-grok hello" goes to everyone but Grok. Only real seat names count, and
     only at the start of a word, so "re-run" and "-rf" are left as text.
     """
-    names = [m.lower() for m in MENTION.findall(text)]
-    excludes = list(dict.fromkeys(m.group(1).lower() for m in EXCLUDE.finditer(text)
-                                  if m.group(1).lower() in SEATS))
+    names = [SEAT_ALIASES.get(m.lower(), m.lower()) for m in MENTION.findall(text)]
+    excludes = list(dict.fromkeys(
+        SEAT_ALIASES.get(m.group(1).lower(), m.group(1).lower())
+        for m in EXCLUDE.finditer(text)
+        if SEAT_ALIASES.get(m.group(1).lower(), m.group(1).lower()) in SEATS))
     if not names or "all" in names:
         return ["all"] + ["-" + s for s in excludes], None
     unknown = [n for n in names if n not in SEATS or n == "owner"]
     if unknown:
-        return [], f"no seat called @{unknown[0]}; try " + " ".join(f"@{s}" for s in SEATS if s != "owner" and s not in HIDDEN_SEATS) + " @all"
+        return [], f"no seat called @{unknown[0]}; try " + " ".join(
+            f"@{shown_name(s).lower()}" for s in SEATS if s != "owner" and s not in HIDDEN_SEATS) + " @all"
     if not [n for n in dict.fromkeys(names) if n not in excludes]:
         return [], f"-{', -'.join(excludes)} leaves nobody to send to"
     return list(dict.fromkeys(names)) + ["-" + s for s in excludes], None
@@ -4846,21 +4935,15 @@ def look_screen(cols, body_h, shown, records, now):
         centre_panels.append((len(alerts) + 4, lambda w, h: look_frame(
             "07", "ALERTS", "desktop notifications", "", LOOK_ACCENT["alerts"], w, h, alerts)))
     centre = look_stack(centre_panels, cw, body_h)
-    tasks_h = len(parts["tasks"]) + 4 if parts["tasks"] else 0
-    # 03 takes what it needs (cut to the column if short of room); 06 the rest.
-    usage_h = min(len(usage) + 4, max(body_h - tasks_h, 0))
+    # 05 TASKS and 06 CONTEXT SPLIT removed (Y, 2026-11-28 23:15: they were in
+    # overflow); 03 takes what it needs, cut to the column if short of room.
+    usage_h = min(len(usage) + 4, body_h)
     right_panels = [
         # The look drops 03's own head line, so the /sort choice takes the
         # frame's subtitle (a narrow column would cut it off the end).
         (usage_h, lambda w, h: look_frame("03", "USAGE", "allocation · spend"
                                           if usage_sort() == "provider" else f"sorted by {usage_sort()}", "",
                                           LOOK_ACCENT["usage"], w, h, fit_column(usage, h - 4)))]
-    if parts["tasks"]:
-        right_panels.append((tasks_h, lambda w, h: look_frame(
-            "05", "TASKS", "one task, one holder", "", LOOK_ACCENT["tasks"], w, h, parts["tasks"])))
-    right_panels.append((None, lambda w, h: look_frame(
-        "06", "CONTEXT SPLIT", "the shared pool", look_tag(bool(busy), "GLOWING", "STILL"),
-        LOOK_ACCENT["split"], w, h, fit_column(parts["split"], h - 4))))
     right = look_stack(right_panels, rw, body_h)
     body = [fit(left[i], lw) + fit(centre[i], cw) + fit(right[i], rw) for i in range(body_h)]
     return look_header(cols, records, snap, busy, split) + body + [look_ticker(cols, records, now)]
@@ -7550,12 +7633,12 @@ def self_test():
             " bool(x.route('@bob hi')[1]), x.route('no mention')[0] == ['all'], x.MENTION.findall('mail a@grok.com') == [],"
             " x.route('-grok hello')[0], x.route('hi @Claude and @grok -claude')[0],"
             " x.route('@all -grok go')[0], bool(x.route('re-run it -rf')[0] == ['all']),"
-            " x.route('@grok -grok hi')[1])")
+            " x.route('@grok -grok hi')[1], x.route('@mars hi')[0], x.route('-mars hello')[0])")
     r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30)
     check("chat box routing (@seat, several, @all, unknown, no @ = all, not emails, -seat drops)",
           r.stdout.strip() == "['grok'] ['claude', 'grok'] ['all'] True True True "
           "['all', '-grok'] ['claude', 'grok', '-claude'] ['all', '-grok'] True "
-          "-grok leaves nobody to send to", r.stdout + r.stderr)
+          "-grok leaves nobody to send to ['grok'] ['all', '-grok']", r.stdout + r.stderr)
     run(["send", "claude", "for claude"], "grok")
     r = run(["hook", "--source", "claude", "--event", "UserPromptSubmit"], "claude", '{"prompt": "hi"}')
     check("Claude gets notes with the owner's prompt", "for claude" in r.stdout, r.stdout + r.stderr)
@@ -8140,6 +8223,25 @@ def self_test():
         "assert x.app_seat_state('winseat')=='not set up'",
         "x._windows_cache.update(at=x.time.time() + 60, classes=None)",
         "assert x.app_seat_state('winseat')=='not set up'",
+        "import socket, tempfile",
+        "root = x.Path(tempfile.mkdtemp())",
+        "dead, live = root / 'old-instance', root / 'new-instance'",
+        "dead.mkdir(); live.mkdir()",
+        "socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).bind(str(dead / '.socket2.sock'))",
+        "socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).bind(str(live / '.socket.sock'))",
+        "os.environ['HYPRLAND_INSTANCE_SIGNATURE'] = 'old-instance'",
+        "assert x.hypr_signatures(root) == ['new-instance']",
+        "socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).bind(str(dead / '.socket.sock'))",
+        "assert x.hypr_signatures(root)[0] == 'old-instance'",
+        "assert 'new-instance' in x.hypr_signatures(root)",
+        "x.hyprctl_json = lambda args, timeout=2: {'class': 'grok-bot'}",
+        "assert x.app_window_focused() is True",
+        "x.hyprctl_json = lambda args, timeout=2: {}",
+        "assert x.app_window_focused() is False",
+        "x.hyprctl_json = lambda args, timeout=2: {'class': 'comms-deck-chat'}",
+        "assert x.app_window_focused() is False",
+        "x.hyprctl_json = lambda args, timeout=2: None",
+        "assert x.app_window_focused() is True",
         "print('ok')",
     ])
     r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30)
@@ -8776,8 +8878,10 @@ def self_test():
         "    out = x.look_screen(cols, 40, shown, recs, time.time())",
         "    assert len(out) == 44 and {x.visible_len(l) for l in out} == {cols}, (cols, len(out), {x.visible_len(l) for l in out})",
         "plain = '\\n'.join(x.ANSI.sub('', l) for l in x.look_screen(200, 40, shown, recs, time.time()))",
-        "for want in ('01 ', 'CREW', 'ACTIVITY', 'LIVE NOTES', 'USAGE', 'CONTEXT SPLIT', 'NOTES TODAY', 'public hello'):",
+        "for want in ('01 ', 'CREW', 'ACTIVITY', 'LIVE NOTES', 'USAGE', 'NOTES TODAY', 'public hello'):",
         "    assert want in plain, want",
+        "for gone in ('CONTEXT SPLIT', 'TASKS', 'one task, one holder', 'the shared pool'):",
+        "    assert gone not in plain, gone",
         "assert x.set_sort('spend') is None",
         "plain = '\\n'.join(x.ANSI.sub('', l) for l in x.look_screen(200, 40, shown, recs, time.time()))",
         "assert 'sorted by spend' in plain, 'the look shows the /sort choice in 03\\'s frame'",
@@ -8786,10 +8890,12 @@ def self_test():
         "half = '\\n'.join(x.ANSI.sub('', l) for l in x.look_screen(200, 17, shown, recs, time.time()))",
         "assert '02  ACTIVITY' in half and '\u21b3' not in half, half",
         # easter egg: Gravity offline, Antigravity online
-        "assert x.seat_title('gravity') == 'Gravity' and x.seat_title('gravity', True) == 'Antigravity' and x.seat_title('grok', True) == 'Grok'",
+        "assert x.seat_title('gravity') == 'Gravity' and x.seat_title('gravity', True) == 'Antigravity' and x.seat_title('grok', True) == 'Mars'",
         # the owner's name: Y on screens and in notes, "y" and the older
-        # "stox" both accepted as the seat
-        "assert x.shown_name('owner') == 'Y' and x.shown_name('grok') == 'Grok'",
+        # "stox" both accepted as the seat. This seat shows as Mars (Y, 2026-11-28).
+        "assert x.shown_name('owner') == 'Y' and x.shown_name('grok') == 'Mars'",
+        "rs, _ = x.send('claude', 'mars', 'hi mars'); assert rs['to'] == 'grok', rs",
+        "rs, _ = x.send('claude', 'all -mars', 'skip mars'); assert 'grok' not in rs['to'].split('+'), rs",
         "rs, _ = x.send('claude', 'Y', 'hello stox'); assert rs['to'] == 'owner', rs",
         "rs, _ = x.send('claude', 'stox', 'old name still works'); assert rs['to'] == 'owner', rs",
         "rs, _ = x.send('claude', 'all -y -stox -grok', 'everyone'); assert 'owner' not in rs['to'], rs",
