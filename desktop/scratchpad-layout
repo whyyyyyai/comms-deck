@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """scratchpad-layout: each agent on its own desktop, the warp core on the scratchpad.
 
-    Super+`  comms   the terminal chat, fullscreen
+    Super+`  comms   the terminal chat, fullscreen; Grok Bot floats here
     Super+1  claude      Super+5  codex
     Super+2  grok        Super+6  lumo
-    Super+3  vibe        Super+7  alice (Grok Bot)
+    Super+3  vibe        Super+7  alice
     Super+4  devin       Super+8  nav deck    Super+9  mail
                          Super+0  gravity
     Super+S  the warp core, fullscreen on the scratchpad (special:magic)
@@ -15,10 +15,11 @@ the scratchpad.)
 
 Finds each agent's window by what runs in it (the kitty holding `claude`,
 `grok`, `vibe-rs`, `devin` or `agy`) or by its app (Lumo, Grok Bot), and
-moves it, tiled, to its desktop without switching you there. Every window
-of an agent goes there (two Claude sessions share Claude's desktop). Windows
-that aren't open are skipped; a window already in place is left alone, so
-running it again changes nothing.
+moves it, tiled, to its desktop without switching you there. Grok Bot is
+the exception: it stays floating on comms (the hyprland rule sets its size
+and place). Every window of an agent goes there (two Claude sessions share
+Claude's desktop). Windows that aren't open are skipped; a window already
+in place is left alone, so running it again changes nothing.
 
 The warp core (class warp-core) is kept fullscreen on the scratchpad, and
 the full chat view (class comms-deck-chat) fullscreen on comms: Hyprland
@@ -63,8 +64,13 @@ AGENT_DESKS = [
     ("Codex", "codex", ("run", "codex")),
     ("Gravity", "gravity", ("run", "agy")),
     ("Lumo", "lumo", ("app", "lumo-desktop")),
-    ("Alice", "alice", ("app", "grok-bot")),
+    # Grok Bot floats on the comms desk. Y, 2026-11-28 23:21: "bring her up",
+    # "Only on the comms deck"; t200: never on the warp core. Was Grok's
+    # desktop (t177). The scratchpad stays the warp core only.
+    ("Grok Bot", "comms", ("app", "grok-bot")),
 ]
+# These stay floating on their desk. Tiling them fights the hyprland rule.
+FLOAT_ON_DESK = {"grok-bot"}
 
 
 def ws_target(name):
@@ -178,13 +184,15 @@ def arrange(quiet=False, keep_hand_moves=False):
             continue
         PLACED.add(win["address"])
         on_desk = win["workspace"]["name"] == desk or win["workspace"].get("id") == DESKS[desk]
-        if on_desk and not win["floating"]:
+        stay_float = win.get("class") in FLOAT_ON_DESK
+        if on_desk and win["floating"] == stay_float:
             continue
         addr = f'window = "address:{win["address"]}"'
         if not on_desk:
             dispatch(f'hl.dsp.window.move({{ {addr}, workspace = {ws_target(desk)}, follow = false }})')
-        if win["floating"]:
-            dispatch(f'hl.dsp.window.float({{ action = "disable", {addr} }})')  # tiled on its desktop
+        if win["floating"] != stay_float:
+            action = "enable" if stay_float else "disable"
+            dispatch(f'hl.dsp.window.float({{ action = "{action}", {addr} }})')
         changed += 1
         if not quiet:
             print(f"{label:8} to {desk} (Super+{(DESKS[desk] - 1) % 10})")
@@ -359,9 +367,12 @@ def self_check():
     assert ws_target("special:magic") == '"special:magic"'
     assert sorted(DESKS.values()) == list(range(1, 12))
     assert all(desk in DESKS for _, desk, _ in AGENT_DESKS)
-    # Agents on Super+1..7 in Y's order, codex on 5 and gravity on 0.
+    # Codex on Super+5, gravity on Super+0. Grok Bot floats on comms.
     keys = [(DESKS[desk] - 1) % 10 for _, desk, _ in AGENT_DESKS]
-    assert keys == [1, 2, 3, 4, 5, 0, 6, 7], keys
+    assert keys == [1, 2, 3, 4, 5, 0, 6, 0], keys
+    assert [row for row in AGENT_DESKS if row[0] == "Grok Bot"] == [
+        ("Grok Bot", "comms", ("app", "grok-bot"))]
+    assert FLOAT_ON_DESK == {"grok-bot"}
     # The keeper reopens a closed chat, at most once per REOPEN_EVERY.
     assert chat_missing([{"class": "kitty"}, {"class": "comms-deck-chat-half"}])
     assert not chat_missing([{"class": "comms-deck-chat"}])
@@ -374,7 +385,7 @@ def self_check():
             302: (301, "vibe-rs"), 101: (1, "kitty"), 201: (1, "kitty"), 301: (1, "kitty")}
     plan = [(label, w["address"], desk) for label, w, desk in plan_desks(clients, tree)]
     assert sorted(plan) == sorted([("Claude", "0x1", "claude"), ("Claude", "0x2", "claude"),
-                                   ("Vibe", "0x3", "vibe"), ("Alice", "0x4", "alice")]), plan
+                                   ("Vibe", "0x3", "vibe"), ("Grok Bot", "0x4", "comms")]), plan
     assert window_holding(clients, tree, "grok") is None, "closed agents are skipped"
     print("desktops ok")
 
