@@ -25,10 +25,10 @@ pub struct RightHeader;
 pub struct RightLog;
 
 pub fn header_text(side: Tab) -> String {
-    [Tab::Activity, Tab::Notify]
+    [Tab::Activity, Tab::Notify, Tab::Paper]
         .iter()
         .map(|t| {
-            let k = if *t == Tab::Activity { 2 } else { 3 };
+            let k = match t { Tab::Activity => 2, Tab::Notify => 3, _ => 7 };
             if *t == side { format!("[F{k} {}]", t.name()) } else { format!(" F{k} {} ", t.name()) }
         })
         .collect::<Vec<_>>()
@@ -119,6 +119,7 @@ pub fn right_panel(
         let now_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         let spans = match chat.side {
             Tab::Notify => notice_spans(&chat.notices, 0, rows / 2, now_epoch),
+            Tab::Paper => paper_spans(rows / 2),
             _ => activity_spans(&chat.activity, 0, rows / 2, now_epoch),
         };
         commands.entity(e).despawn_related::<Children>();
@@ -131,6 +132,47 @@ pub fn right_panel(
     if stale {
         chat.side_dirty = false;
         *state = (true, now, count, rows);
+    }
+}
+
+/// The paper trader's panel (F7, Y 2026-11-29: "paper trader reports print
+/// live into a panel to the right of the warp core"). paper-trader writes
+/// ~/.local/state/paper-trader/panel.txt each minute; this only shows it, so
+/// no trading logic lives in the warp core. Lines starting "+" are green,
+/// "-" red, "!" amber; the rest plain. SIMULATED: no real money.
+pub fn paper_spans(rows: usize) -> Vec<(String, Color)> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let text = std::fs::read_to_string(format!("{home}/.local/state/paper-trader/panel.txt"))
+        .unwrap_or_else(|_| "paper-trader: no report yet\n(the service writes one each minute)".into());
+    paper_lines(&text, rows)
+}
+
+pub fn paper_lines(text: &str, rows: usize) -> Vec<(String, Color)> {
+    text.lines()
+        .take(rows.max(1))
+        .map(|l| {
+            let c = match l.chars().next() {
+                Some('+') => Color::srgb(0.35, 0.9, 0.5),
+                Some('-') => Color::srgb(1.0, 0.35, 0.3),
+                Some('!') => Color::srgb(1.0, 0.75, 0.3),
+                _ => Color::srgb(0.85, 0.88, 0.95),
+            };
+            (format!("{l}\n"), c)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod paper_tests {
+    use super::*;
+
+    #[test]
+    fn paper_lines_colour_by_sign_and_fit_the_rows() {
+        let v = paper_lines("title\n+ up\n- down\n! warn\nextra", 4);
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[0].0, "title\n");
+        assert_ne!(v[1].1, v[2].1);
+        assert_eq!(header_text(Tab::Paper), " F2 ACTIVITY   F3 NOTIFY  [F7 PAPER]");
     }
 }
 
@@ -312,7 +354,7 @@ mod tests {
 
     #[test]
     fn header_brackets_the_side_tab() {
-        assert_eq!(header_text(Tab::Notify), " F2 ACTIVITY  [F3 NOTIFY]");
+        assert_eq!(header_text(Tab::Notify), " F2 ACTIVITY  [F3 NOTIFY]  F7 PAPER ");
     }
 
     #[test]
