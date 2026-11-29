@@ -1433,6 +1433,9 @@ struct SeatLabel;
 #[derive(Component)]
 struct GroupLabel(String);
 
+#[derive(Component)]
+struct AliceBadge;
+
 /// One of a seat's fuel rings: 0 context, 1 five-hour, 2 week.
 #[derive(Component)]
 struct FuelRing(usize);
@@ -1992,7 +1995,26 @@ fn setup(
         msaa_for(mods::Look::default().msaa),
     ));
 
-    commands.insert_resource(load_logos(&mods::mods_dir().join("logos"), &mut images));
+    let logos = load_logos(&mods::mods_dir().join("logos"), &mut images);
+    // Alice is a fixed indicator, independent of the orbital seat roster.
+    commands
+        .spawn((AliceBadge, Transform::default(), Visibility::default()))
+        .with_children(|badge| {
+            if let Some((image, _)) = logos.0.get("alice") {
+                badge.spawn((
+                    Sprite { image: image.clone(), custom_size: Some(Vec2::splat(36.0)), ..default() },
+                    Transform::from_xyz(-18.0, -18.0, 0.0),
+                ));
+            }
+            badge.spawn((
+                Text2d::new("Alice"),
+                TextFont { font_size: FontSize::Px(17.0), ..default() },
+                TextColor(seat_colour("alice", 0.9)),
+                Anchor::TOP_RIGHT,
+                Transform::from_xyz(0.0, -40.0, 0.1),
+            ));
+        });
+    commands.insert_resource(logos);
     let assets = Assets2d {
         dot: meshes.add(Circle::new(5.0)),
         star: meshes.add(Rectangle::new(1.0, 1.6)),
@@ -2503,7 +2525,8 @@ fn layout_view(
     mods: Res<Mods>,
     mut layout: ResMut<Layout>,
     mut chat: ResMut<Chat>,
-    mut camera: Query<&mut Transform, With<Camera2d>>,
+    mut camera: Query<&mut Transform, (With<Camera2d>, Without<AliceBadge>)>,
+    mut alice: Query<&mut Transform, (With<AliceBadge>, Without<Camera2d>)>,
 ) {
     let w = window_size(&windows);
     let chat_cfg = &mods.cfg.chat;
@@ -2539,6 +2562,10 @@ fn layout_view(
     for mut tf in &mut camera {
         tf.translation.x = (right - left) * 0.5;
         tf.translation.y = -strip * 0.5;
+    }
+    let top_right = layout.half() - Vec2::new(18.0, 68.0);
+    for mut tf in &mut alice {
+        tf.translation = top_right.extend(6.0);
     }
 }
 
