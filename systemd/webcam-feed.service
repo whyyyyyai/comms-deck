@@ -12,7 +12,7 @@ After=graphical-session.target
 
 [Service]
 ExecStart=%h/.local/bin/webcam-feed
-Restart=always
+Restart=on-failure
 RestartSec=5
 
 [Install]
