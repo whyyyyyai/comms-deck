@@ -614,6 +614,7 @@ mod tests {
         assert!(!spot.in_frame);
     }
 
+    #[test]
     fn a_hidden_webcam_does_not_push_the_system_panel() {
         let spot = webcam_place(Vec2::new(1400.0, 900.0), 420.0, false, 360.0, 270.0);
         assert_eq!(spot.under, 0.0);
