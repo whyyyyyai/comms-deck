@@ -1026,6 +1026,18 @@ fn step_body(body: &mut Body, busy: bool, turning: f32, scene: Vec2, dt: f32, cf
     let fade = 1.0 - ((r - 0.75 * edge) / (0.25 * edge.max(1.0))).clamp(0.0, 1.0);
     let thrust = if busy { cfg.thrust * g * fade } else { 0.0 };
     let sink = if busy { 0.0 } else { cfg.drift };
+    // t49: the closer a planet gets to the bounce walls, the harder the
+    // pull back towards the singularity — squared, so it's gentle at the
+    // band's edge and firm at the wall, and border collisions become rare.
+    // Past the wall it stays at full strength, so it also helps a planet
+    // that is already grazing it climb back in.
+    let wall = half - cfg.edge_margin;
+    let rim = cfg.edge_range - (wall.x - p.x.abs()).min(wall.y - p.y.abs());
+    let edge_a = if cfg.edge_range > 0.0 && rim > 0.0 {
+        cfg.edge_gravity * (rim / cfg.edge_range).min(1.0).powi(2)
+    } else {
+        0.0
+    };
     // Steer the tangential speed onto the orbit's own circular speed plus
     // a share of the ring's turning (t18: fairly stable orbits, still
     // stirred by the deck), capped, so the spin kicks and warp swing are
@@ -1033,7 +1045,7 @@ fn step_body(body: &mut Body, busy: bool, turning: f32, scene: Vec2, dt: f32, cf
     let v_t = body.vel.dot(tang);
     let target = (g * r).sqrt() + turning * r * cfg.turn_share;
     let steer = ((target - v_t) * cfg.steering).clamp(-cfg.max_steer, cfg.max_steer);
-    body.vel += (out * (thrust - sink - g) + tang * steer + pull) * dt;
+    body.vel += (out * (thrust - sink - g - edge_a) + tang * steer + pull) * dt;
     body.pos += body.vel * dt;
     // Skim, don't fall in: on the floor of the core's well the inward part
     // of the speed is taken away, leaving the planet to circle.
@@ -3779,6 +3791,32 @@ mod tests {
             step_body(&mut wild, true, 1.5, scene, 1.0 / 60.0, &cfg, Vec2::ZERO);
         }
         assert!(wild.pos.x.abs() <= scene.x * 0.5 && wild.pos.y.abs() <= scene.y * 0.5);
+    }
+
+    #[test]
+    fn the_rim_pulls_back_before_the_edge() {
+        // t49: inside edge_range of the bounce walls an extra inward pull
+        // grows, so a planet drifting out is turned back long before it
+        // can touch the border.
+        let cfg = mods::PhysicsCfg::default();
+        let scene = Vec2::new(1280.0, 800.0);
+        let wall = scene * 0.5 - cfg.edge_margin;
+        let closest_gap = |edge_gravity: f32, edge_range: f32| {
+            let mut c = cfg.clone();
+            c.edge_gravity = edge_gravity;
+            c.edge_range = edge_range;
+            let mut b = Body { pos: Vec2::new(0.0, wall.y - 100.0), vel: Vec2::new(0.0, 50.0) };
+            let mut gap = f32::MAX;
+            for _ in 0..1200 {
+                step_body(&mut b, false, 0.0, scene, 1.0 / 60.0, &c, Vec2::ZERO);
+                gap = gap.min((wall.x - b.pos.x.abs()).min(wall.y - b.pos.y.abs()));
+            }
+            gap
+        };
+        assert!(closest_gap(0.0, cfg.edge_range) < 1.0, "without the rim pull the drift reaches the wall");
+        assert!(closest_gap(cfg.edge_gravity, cfg.edge_range) > 10.0,
+                "with it the planet is turned back inside the band");
+        assert!(closest_gap(cfg.edge_gravity, 0.0) < 1.0, "edge_range 0 disables it");
     }
 
     #[test]
