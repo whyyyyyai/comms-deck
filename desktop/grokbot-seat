@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# grokbot-seat: run one Grok Bot app instance per agent seat (Y, t130).
+#
+# The stock `grok-bot` wrapper reads $XDG_CONFIG_HOME/grok-bot-flags.conf,
+# so pointing XDG_CONFIG_HOME at a per-seat dir gives each instance its own
+# profile (~/.config/grok-bot-<seat>/"Grok Bot") and its own CDP port —
+# verified 2026-11-28: two instances ran side by side on 9222 and 9224.
+#
+#   grokbot-seat <seat>            start (or show) that seat's instance
+#   grokbot-seat <seat> --stop     stop it
+#   grokbot-seat --list            every registered seat and its port
+#
+# Ports live in ~/.local/state/grokbot-seats/<seat>.port, allocated from
+# 9300 up. Each profile still needs its own sign-in/bot inside the app —
+# this only gives it a private window and debugger address.
+#
+# Written by: devin
+# Tracked in comms-deck at desktop/grokbot-seat (2026-11-29, t248 safe-mode
+# prep, committed by vibe): before this it lived only in ~/.local/bin, so a
+# fresh clone or a rebuilt machine would not have it. Install with:
+#   install -m755 desktop/grokbot-seat ~/.local/bin/grokbot-seat
+
+set -euo pipefail
+
+STATE="$HOME/.local/state/grokbot-seats"
+BASE=9300
+mkdir -p "$STATE"
+
+port_of() { cat "$STATE/$1.port" 2>/dev/null || true; }
+
+alloc_port() {
+    local p used
+    used=" $(cat "$STATE"/*.port 2>/dev/null | tr '\n' ' ') "
+    for p in $(seq "$BASE" $((BASE + 200))); do
+        # skip ports already handed out (the .port files hold bare numbers)
+        case "$used" in *" $p "*) continue ;; esac
+        # and ports already bound on loopback
+        if curl -s --max-time 0.3 "http://127.0.0.1:$p/json/version" >/dev/null 2>&1; then
+            continue
+        fi
+        echo "$p"; return
+    done
+    echo "no free port above $BASE" >&2; return 1
+}
+
+seat_dir() { echo "$HOME/.config/grok-bot-$1"; }
+
+cmd_list() {
+    for f in "$STATE"/*.port; do
+        [ -e "$f" ] || continue
+        local seat port
+        seat=$(basename "$f" .port); port=$(cat "$f")
+        local up=down
+        curl -s --max-time 0.3 "http://127.0.0.1:$port/json/version" >/dev/null 2>&1 && up=up
+        printf '%-12s port %-6s %s\n' "$seat" "$port" "$up"
+    done
+}
+
+seat="${1:-}"; shift || true
+case "$seat" in
+    --list) cmd_list; exit 0 ;;
+    ""|-h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+esac
+
+if [ "${1:-}" = "--stop" ]; then
+    port=$(port_of "$seat")
+    [ -n "$port" ] || { echo "no instance registered for $seat" >&2; exit 1; }
+    # The browser-level websocket closes the instance; pkill by user-data-dir is
+    # the fallback for a wedged debugger.
+    pid=$(pgrep -f "user-data-dir=$HOME/.config/grok-bot-$seat" | head -1 || true)
+    [ -n "$pid" ] && kill "$pid" && echo "stopped $seat (pid $pid)" || echo "nothing running for $seat"
+    exit 0
+fi
+
+port=$(port_of "$seat")
+if [ -z "$port" ]; then
+    port=$(alloc_port)
+    echo "$port" > "$STATE/$seat.port"
+fi
+
+cfg="$(seat_dir "$seat")"
+mkdir -p "$cfg"
+printf -- '--remote-debugging-port=%s\n' "$port" > "$cfg/grok-bot-flags.conf"
+
+if curl -s --max-time 0.3 "http://127.0.0.1:$port/json/version" >/dev/null 2>&1; then
+    echo "$seat already up on 127.0.0.1:$port"
+    exit 0
+fi
+
+# The wrapper honours XDG_CONFIG_HOME for both the flags file and the
+# Electron user-data dir, so this instance can't see the main profile.
+XDG_CONFIG_HOME="$cfg" nohup "$HOME/.local/bin/grok-bot" \
+    > "$HOME/.local/state/grokbot-seats/$seat.log" 2>&1 &
+echo "started $seat on 127.0.0.1:$port (profile $cfg)"
