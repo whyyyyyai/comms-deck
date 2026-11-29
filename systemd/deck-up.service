@@ -1,0 +1,24 @@
+# deck-up: if launch-desktop / hypr-recover never fire (Hyprland --safe-mode
+# can skip graphical-session.target), bring the command deck up anyway. No AI.
+#
+#   ln -s ~/comms-deck/desktop/deck-up ~/.local/bin/
+#   ln -s ~/comms-deck/systemd/deck-up.service ~/.config/systemd/user/
+#   systemctl --user enable --now deck-up.service
+#   journalctl --user -u deck-up -f
+#
+# WantedBy=default.target on purpose: graphical-session.target is what
+# failed to trigger the other launchers. See desktop/deck-up.
+#
+# Written by: grok
+[Unit]
+Description=deck-up: bring the command deck up if login launchers did not
+After=default.target
+
+[Service]
+ExecStart=%h/.local/bin/deck-up --watch
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

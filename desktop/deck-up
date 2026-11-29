@@ -1,0 +1,127 @@
+#!/bin/sh
+# deck-up: if the command deck failed to come up, bring it up. No AI.
+#
+# READ THIS FIRST
+#   Contingency for launch-desktop and hypr-recover not firing (Y, 2026-11-29:
+#   "BUILD CONTINGENCY PROGRAMS SHOULD THEY FAIL TO TRIGGER"). Those two are
+#   WantedBy=graphical-session.target. A Hyprland --safe-mode boot can skip
+#   that target, so they never start. This unit is WantedBy=default.target,
+#   so it runs at user login even when the session never goes graphical.
+#
+#   It only starts what is missing. Safe to run again. It does not start
+#   warp-core or webcam-feed (those have their own gates).
+#
+#   deck-up              one pass
+#   deck-up --watch      pass every 20s (deck-up.service)
+#   deck-up --dry-run    print what it would do
+#   deck-up --self-test  check the helpers in a temp shell
+#   deck-up install      link the binary and enable the user unit
+#
+# Written by: grok
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+DRY=0
+INTERVAL=20
+UNITS="comms-deck.service push-courier.service hypr-recover.service scratchpad-keeper.service net-watch.service"
+
+say() { printf 'deck-up: %s\n' "$*"; }
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+run() {
+    if [ "$DRY" = 1 ]; then say "would run: $*"; return 0; fi
+    "$@"
+}
+
+unit_active() {
+    have systemctl || return 1
+    systemctl --user is-active --quiet "$1" 2>/dev/null
+}
+
+start_units() {
+    have systemctl || { say "systemctl not on PATH; skipped units"; return 0; }
+    systemctl --user show-environment >/dev/null 2>&1 || { say "user systemd not talking; skipped units"; return 0; }
+    for u in $UNITS; do
+        systemctl --user cat "$u" >/dev/null 2>&1 || continue
+        if unit_active "$u"; then
+            continue
+        fi
+        say "starting $u"
+        run systemctl --user start "$u" || say "start $u failed"
+    done
+}
+
+hypr_up() {
+    have hyprctl || return 1
+    hyprctl instances -j >/dev/null 2>&1
+}
+
+recover_session() {
+    hypr_up || { say "hyprland not up yet; skipped recover"; return 0; }
+    if have hypr-recover; then
+        say "hypr-recover"
+        run hypr-recover || say "hypr-recover failed"
+    elif [ -x "$HERE/hypr-recover" ]; then
+        say "hypr-recover (from $HERE)"
+        run "$HERE/hypr-recover" || say "hypr-recover failed"
+    else
+        say "hypr-recover not installed; skipped"
+    fi
+    if have launch-desktop; then
+        say "launch-desktop"
+        run launch-desktop || say "launch-desktop failed"
+    elif [ -x "$HOME/quantum-kittens/launcher/launch-desktop" ]; then
+        say "launch-desktop (from quantum-kittens)"
+        run "$HOME/quantum-kittens/launcher/launch-desktop" || say "launch-desktop failed"
+    else
+        say "launch-desktop not installed; skipped"
+    fi
+}
+
+one_pass() {
+    start_units
+    recover_session
+}
+
+install_unit() {
+    mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user"
+    ln -sfn "$HERE/deck-up" "$HOME/.local/bin/deck-up"
+    unit="$HERE/../systemd/deck-up.service"
+    [ -f "$unit" ] || { say "no $unit"; return 1; }
+    ln -sfn "$unit" "$HOME/.config/systemd/user/deck-up.service"
+    if have systemctl; then
+        run systemctl --user daemon-reload
+        run systemctl --user enable --now deck-up.service
+    fi
+    say "installed: ~/.local/bin/deck-up and deck-up.service (default.target)"
+}
+
+self_test() {
+    UNITS="comms-deck.service"
+    DRY=1
+    # dry-run must not call systemctl start or hypr-recover for real
+    out=$(one_pass 2>&1) || { echo "self-test: one_pass failed"; echo "$out"; exit 1; }
+    printf '%s\n' "$out" | grep -q '^deck-up:' || { echo "self-test: no deck-up lines"; echo "$out"; exit 1; }
+    echo "deck-up self-test: ok"
+}
+
+for a in ${1+"$@"}; do
+    case $a in
+        --dry-run) DRY=1 ;;
+        --watch)
+            say "watching every ${INTERVAL}s"
+            while true; do
+                one_pass
+                sleep "$INTERVAL"
+            done
+            exit 0
+            ;;
+        --self-test) self_test; exit 0 ;;
+        install) install_unit; exit $? ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        "") ;;
+        *) say "unknown option $a"; exit 2 ;;
+    esac
+done
+
+one_pass
