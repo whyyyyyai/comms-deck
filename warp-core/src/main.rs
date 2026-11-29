@@ -502,6 +502,7 @@ fn webcam(
     // The off-switch is a file so shell and click agree; check it cheaply.
     view.off = webcam_off_file().exists();
     let mut feed = false;
+    let mut new_frame = false;
     let mut w = cfg.width.max(40.0);
     let mut h = w * 0.75;
     if cfg.show {
@@ -550,6 +551,7 @@ fn webcam(
                                     RenderAssetUsages::RENDER_WORLD,
                                 )));
                             }
+                            new_frame = true;
                         }
                     }
                 }
@@ -572,7 +574,11 @@ fn webcam(
                 }
                 if let Some(mh) = &view.material {
                     if let Some(mut mat) = mats.get_mut(mh) {
-                        if mat.frame.as_ref() != Some(handle) {
+                        // Re-assign on every new frame, not only when the
+                        // handle changes: img.data alone doesn't reliably
+                        // refresh the bind group, which is what capped the
+                        // feed near 1 fps (claude, t241).
+                        if new_frame || mat.frame.as_ref() != Some(handle) {
                             mat.frame = Some(handle.clone());
                         }
                     }

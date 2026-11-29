@@ -259,7 +259,7 @@ full_minutes = 20
 [webcam]
 show = false
 width = 360.0
-poll_s = 0.4
+poll_s = 0.1
 
 # Lumo's seat is a quantum kitten, not a planet (t78): she hops round a fixed
 # anchor on her own law — never in the gravity sim — and every deck metric
