@@ -74,6 +74,61 @@ def camera_off():
     return os.path.exists(OFF_FILE)
 
 
+# Same gauge helper-bot shows: free 128 KB+ blocks from /proc/buddyinfo plus
+# MemAvailable. Running out of order-3 blocks is what OOM-crashed the
+# desktop when the camera opened (t202), so the feeder refuses to open the
+# camera at the red thresholds and only warns at the orange ones.
+WARN_AVAIL_MB, CRIT_AVAIL_MB = 900, 500
+WARN_BLOCKS, CRIT_BLOCKS = 64, 16
+ORDER3 = 3
+
+
+def big_blocks(buddy_text, min_order=ORDER3):
+    total = 0
+    for line in buddy_text.splitlines():
+        parts = line.split()
+        if "zone" not in parts:
+            continue
+        counts = [int(x) for x in parts[parts.index("zone") + 2:]]
+        for order, n in enumerate(counts):
+            if order >= min_order:
+                total += n << (order - min_order)
+    return total
+
+
+def memory_level():
+    avail = 0
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    avail = int(line.split()[1]) // 1024
+                    break
+    except OSError:
+        pass
+    try:
+        with open("/proc/buddyinfo") as f:
+            blocks = big_blocks(f.read())
+    except OSError:
+        blocks = -1
+    if avail < CRIT_AVAIL_MB or 0 <= blocks < CRIT_BLOCKS:
+        return "crit", avail, blocks
+    if avail < WARN_AVAIL_MB or 0 <= blocks < WARN_BLOCKS:
+        return "warn", avail, blocks
+    return "ok", avail, blocks
+
+
+def memory_ok():
+    level, avail, blocks = memory_level()
+    if level == "crit":
+        log(f"memory critical ({avail} MB avail, {blocks} free 128 KB blocks); "
+            "not opening the camera")
+        return False
+    if level == "warn":
+        log(f"memory tight ({avail} MB avail, {blocks} free 128 KB blocks); opening anyway")
+    return True
+
+
 def grab(args):
     os.makedirs(STATE_DIR, exist_ok=True)
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -112,6 +167,9 @@ def grab(args):
         while True:
             if camera_off():
                 log("camera off (webcam-off flag); releasing it")
+                break
+            if memory_level()[0] == "crit":
+                log("memory went critical; releasing the camera")
                 break
             chunk = proc.stdout.read(frame_bytes)
             if len(chunk) != frame_bytes:
@@ -157,6 +215,9 @@ def main():
     while True:
         if camera_off():
             time.sleep(1)
+            continue
+        if not memory_ok():
+            time.sleep(10)
             continue
         try:
             grab(args)
