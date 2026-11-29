@@ -77,7 +77,9 @@ def camera_off():
 # Same gauge helper-bot shows: free 128 KB+ blocks from /proc/buddyinfo plus
 # MemAvailable. Running out of order-3 blocks is what OOM-crashed the
 # desktop when the camera opened (t202), so the feeder refuses to open the
-# camera at the red thresholds and only warns at the orange ones.
+# camera when that gauge is red — or when the fragmentation count alone is
+# at helper-bot's orange line — and releases it if memory goes there
+# mid-stream.
 WARN_AVAIL_MB, CRIT_AVAIL_MB = 900, 500
 WARN_BLOCKS, CRIT_BLOCKS = 64, 16
 ORDER3 = 3
@@ -118,9 +120,17 @@ def memory_level():
     return "ok", avail, blocks
 
 
+def memory_refuse(avail, blocks):
+    return avail < CRIT_AVAIL_MB or 0 <= blocks < WARN_BLOCKS
+
+
 def memory_ok():
     level, avail, blocks = memory_level()
-    if level == "crit":
+    # Refuse at crit, and at warn when it's the fragmentation gauge that is
+    # low: order-3 blocks are what the camera's allocation needs, and their
+    # absence is what killed the desktop (t202). avail alone at warn still
+    # opens — 900 MB available is ordinary on this box.
+    if memory_refuse(avail, blocks):
         log(f"memory critical ({avail} MB avail, {blocks} free 128 KB blocks); "
             "not opening the camera")
         return False
@@ -168,8 +178,10 @@ def grab(args):
             if camera_off():
                 log("camera off (webcam-off flag); releasing it")
                 break
-            if memory_level()[0] == "crit":
-                log("memory went critical; releasing the camera")
+            _, avail, blocks = memory_level()
+            if memory_refuse(avail, blocks):
+                log(f"memory went critical ({avail} MB avail, {blocks} free 128 KB blocks); "
+                    "releasing the camera")
                 break
             chunk = proc.stdout.read(frame_bytes)
             if len(chunk) != frame_bytes:

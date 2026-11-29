@@ -2977,14 +2977,21 @@ fn pointer(
         if f.exists() {
             let _ = std::fs::remove_file(&f);
             // The badge only flips the flag; the frames come from
-            // webcam-feed, so start it. It exits by itself when the off
-            // file reappears, and its lock makes a second copy a no-op.
+            // webcam-feed, so start it. The feeder idles (holding its
+            // lock) while the off file exists and releases the camera if
+            // memory goes critical; if it can't start at all, put the
+            // flag back so the badge doesn't claim the camera is on.
+            let mut started = false;
             if let Ok(home) = std::env::var("HOME") {
-                let _ = std::process::Command::new(format!("{home}/.local/bin/webcam-feed"))
+                started = std::process::Command::new(format!("{home}/.local/bin/webcam-feed"))
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
-                    .spawn();
+                    .spawn()
+                    .is_ok();
+            }
+            if !started {
+                let _ = std::fs::write(&f, "off\n");
             }
         } else {
             let _ = std::fs::write(&f, "off\n");
