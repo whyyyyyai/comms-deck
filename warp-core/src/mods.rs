@@ -527,7 +527,7 @@ pub struct WebcamCfg {
 }
 impl Default for WebcamCfg {
     fn default() -> Self {
-        WebcamCfg { show: true, width: 360.0, poll_s: 0.4 }
+        WebcamCfg { show: true, width: 360.0, poll_s: 0.1 }
     }
 }
 
