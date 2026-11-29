@@ -2,7 +2,8 @@
 """webcam-feed: turn the webcam into files the warp core can draw.
 
 Reads the camera through ffmpeg/v4l2 and writes the newest frame, atomically,
-to ~/.local/state/warp-core/webcam/:
+to $XDG_RUNTIME_DIR/warp-core/webcam/ (tmpfs — raw RGBA at ~10 MB/s would
+otherwise burn the SSD; claude's review on PR #181):
 
     frame.rgba   raw RGBA pixels, WIDTH x HEIGHT x 4 bytes
     frame.json   {"w": WIDTH, "h": HEIGHT, "device": "/dev/videoN", "fps": FPS}
@@ -21,6 +22,7 @@ Written by: devin (Y, t156, 2026-11-28)
 """
 
 import argparse
+import fcntl
 import json
 import os
 import subprocess
@@ -28,7 +30,12 @@ import sys
 import time
 
 HOME = os.path.expanduser("~")
-OUT_DIR = os.path.join(HOME, ".local/state/warp-core/webcam")
+STATE_DIR = os.path.join(HOME, ".local/state/warp-core")
+# Frames live in RAM: ~10 MB/s of raw RGBA would be ~850 GB/day of SSD
+# writes otherwise. ~/.local/state/warp-core/webcam is a symlink here for
+# the warp core's reader.
+OUT_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/dev/shm", "warp-core", "webcam")
+OFF_FILE = os.path.join(STATE_DIR, "webcam-off")  # presence = camera off (warp-core's CAM badge)
 RAW = os.path.join(OUT_DIR, "frame.rgba")
 META = os.path.join(OUT_DIR, "frame.json")
 TMP = os.path.join(OUT_DIR, ".frame.rgba.tmp")
@@ -63,8 +70,21 @@ def find_device(preferred):
     return None
 
 
+def camera_off():
+    return os.path.exists(OFF_FILE)
+
+
 def grab(args):
+    os.makedirs(STATE_DIR, exist_ok=True)
     os.makedirs(OUT_DIR, exist_ok=True)
+    # ~/.local/state/warp-core/webcam -> OUT_DIR, so readers of the old
+    # path (the running warp core) land in RAM too.
+    link = os.path.join(STATE_DIR, "webcam")
+    if not os.path.islink(link):
+        try:
+            os.symlink(OUT_DIR, link)
+        except OSError:
+            pass
     device = find_device(args.device)
     if not device:
         log("no camera found (/dev/video*); waiting and retrying")
@@ -90,6 +110,9 @@ def grab(args):
     n = 0
     try:
         while True:
+            if camera_off():
+                log("camera off (webcam-off flag); releasing it")
+                break
             chunk = proc.stdout.read(frame_bytes)
             if len(chunk) != frame_bytes:
                 break
@@ -111,7 +134,7 @@ def grab(args):
     except OSError:
         pass
     log(f"ffmpeg exited after {n} frames" + (f": {tail}" if tail else ""))
-    time.sleep(3)
+    time.sleep(1)
 
 
 def main():
@@ -120,7 +143,21 @@ def main():
     p.add_argument("--size", default="640x480")
     p.add_argument("--fps", type=int, default=8)
     args = p.parse_args()
+    # One feeder at a time: the warp core's CAM badge can spawn this while a
+    # shell-started copy is already running; two ffmpegs would fight over
+    # the camera node. The lock rides on an open fd, so it frees itself when
+    # the holder exits.
+    os.makedirs(STATE_DIR, exist_ok=True)
+    lock = open(os.path.join(STATE_DIR, "webcam-feed.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log("already running; exiting")
+        return
     while True:
+        if camera_off():
+            time.sleep(1)
+            continue
         try:
             grab(args)
         except Exception as e:
