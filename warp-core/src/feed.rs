@@ -1,5 +1,5 @@
 //! What the warp core shows, read from what the comms-deck service already
-//! writes: `comms-deck status --json` for the seats, and new lines of
+//! writes: status.json (or the same worked out in seats.rs) for the seats, and new lines of
 //! log.jsonl for the notes flying between them. Read-only, and on its own
 //! thread, so a slow `comms-deck` call never drops a frame.
 //!
@@ -424,13 +424,16 @@ pub fn read_subagents(path: &Path) -> Vec<SubagentInfo> {
 }
 
 /// The seats: from the service's snapshot (status.json, rewritten every
-/// 2 s) while it is fresh, which costs a file read; otherwise from
-/// `comms-deck status --json`, which starts Python (about 0.35 s of CPU).
+/// 2 s) while it is fresh, which costs a file read; otherwise worked out
+/// here in Rust from the deck's own files (migration step 2), so the warp
+/// core no longer starts Python (about 0.35 s of CPU a call) when the
+/// service is slow or down.
 fn status() -> Result<Vec<SeatInfo>, String> {
-    if let Some(seats) = status_snapshot(&data_dir().join("status.json"), now_secs()) {
+    let now = now_secs();
+    if let Some(seats) = status_snapshot(&data_dir().join("status.json"), now) {
         return Ok(seats);
     }
-    status_command()
+    Ok(parse_status(&crate::seats::status_value(&crate::seats::Paths::from_env(), now)))
 }
 
 fn now_secs() -> f64 {
@@ -445,24 +448,11 @@ fn status_snapshot(path: &std::path::Path, now: f64) -> Option<Vec<SeatInfo>> {
     ((now - at).abs() < 10.0).then(|| parse_status(&v))
 }
 
-fn status_command() -> Result<Vec<SeatInfo>, String> {
-    let out = Command::new(program())
-        .args(["status", "--json"])
-        .output()
-        .map_err(|e| format!("couldn't run {}: {e}", program()))?;
-    if !out.status.success() {
-        return Err(format!("{} status --json failed", program()));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let v: Value = serde_json::from_str(&json_safe(&text)).map_err(|e| format!("bad json: {e}"))?;
-    Ok(parse_status(&v))
-}
-
 /// Python's json writes infinity and NaN as bare `Infinity`/`NaN`, which
 /// isn't JSON: one such value (a spent seat with no known return) used to
 /// throw away the whole seat feed, leaving the ring empty. Outside strings
 /// they become null.
-fn json_safe(text: &str) -> String {
+pub fn json_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let (mut in_str, mut esc) = (false, false);
     let mut rest = text;

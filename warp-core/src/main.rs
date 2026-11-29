@@ -37,6 +37,7 @@
 mod chat;
 mod feed;
 mod mods;
+mod seats;
 
 use bevy::{
     asset::uuid_handle,
@@ -69,6 +70,13 @@ const FUEL_D: [f32; 3] = [70.0, 82.0, 94.0];
 const HALO_D: f32 = 116.0;
 
 fn main() {
+    // `warp-core --status-json`: print the seats as worked out in Rust, the
+    // same shape as `comms-deck status --json`, and exit (parity.sh).
+    if std::env::args().any(|a| a == "--status-json") {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        println!("{}", seats::status_value(&seats::Paths::from_env(), now));
+        return;
+    }
     install_crash_log();
     watch_visibility();
     let (tx, rx) = mpsc::channel();
