@@ -2630,6 +2630,14 @@ fn layout_seats(
         .collect();
     let pos: HashMap<String, (Vec2, f32)> =
         ring_positions(&roster, layout.scene, deck.orbit).into_iter().filter(|(n, _)| names.contains(n)).collect();
+    // Static seats (Y, t208): pinned to the top right of the scene, never on
+    // the orbit, whatever the ring is doing.
+    for n in feed::STATIC_TOP_RIGHT {
+        if names.contains(&n.to_string()) {
+            let m = 70.0;
+            pos.insert(n.to_string(), (Vec2::new(layout.scene.x - m, layout.scene.y - m), 1.0));
+        }
+    }
     deck.roster = roster;
     if names != deck.built {
         for (e, _, _) in &nodes {
@@ -2651,12 +2659,13 @@ fn layout_seats(
         for name in &names {
             let (p, depth) = pos[name];
             // A planet joins the ring in step with it: circling at the
-            // ring's current turning (t13).
+            // ring's current turning (t13). A static seat (t208) starts at rest.
             let r = p.length().max(1.0);
             let tang = Vec2::new(p.y / r, -p.x / r);
+            let vel = if feed::STATIC_TOP_RIGHT.contains(&name.as_str()) { Vec2::ZERO } else { tang * turning * r };
             commands
                 .spawn((
-                    SeatNode { name: name.clone(), flash: 0.0, depth, body: Body { pos: p, vel: tang * turning * r } },
+                    SeatNode { name: name.clone(), flash: 0.0, depth, body: Body { pos: p, vel } },
                     Mesh2d(assets.seat.clone()),
                     MeshMaterial2d(materials.add(seat_colour(name, 1.0))),
                     Transform::from_xyz(p.x, p.y, seat_z(depth)),
@@ -2727,8 +2736,18 @@ fn layout_seats(
     resolve_contacts(&mut bodies, pc.contact, pc.restitution);
     for (i, (_, mut node, mut tf)) in nodes.iter_mut().enumerate() {
         node.body = bodies[i];
+        // Static seats (Y, t208) are pinned: the sim may nudge them, but they
+        // always render at the top right, at rest, in front of the core.
+        if feed::STATIC_TOP_RIGHT.contains(&node.name.as_str()) {
+            let m = 70.0;
+            node.body.pos = Vec2::new(layout.scene.x - m, layout.scene.y - m);
+            node.body.vel = Vec2::ZERO;
+            node.depth = 1.0;
+        }
         let p = node.body.pos;
-        node.depth = (0.5 - 0.5 * (p.y / ry)).clamp(0.0, 1.0);
+        if !feed::STATIC_TOP_RIGHT.contains(&node.name.as_str()) {
+            node.depth = (0.5 - 0.5 * (p.y / ry)).clamp(0.0, 1.0);
+        }
         tf.translation.x = p.x;
         tf.translation.y = p.y;
         tf.translation.z = webcam_cross_z(p, deck.seat(&node.name), &webcam).unwrap_or_else(|| seat_z(node.depth));

@@ -180,9 +180,13 @@ pub fn seat_id(name: &str) -> String {
 }
 
 /// Seats that never appear on the warp core, though they stay seats on the
-/// deck and in the chat (Y, 2026-11-28 23:21: "Alice SHOULD NOT be on the
-/// warp core", t200).
-pub const OFF_CORE: &[&str] = &["alice"];
+/// Seats that never join the orbit ring (t200, superseded for alice by t208).
+pub const OFF_CORE: &[&str] = &[];
+
+/// Seats pinned to the top right of the scene instead of orbiting (Y, t208:
+/// "Alice should be static, and in the top right of the warp-core"). They stay
+/// in the feed and keep their seat, but the sim never moves them.
+pub const STATIC_TOP_RIGHT: &[&str] = &["alice"];
 
 /// Seats in the service's order (its `rank`), hidden and OFF_CORE ones left out.
 pub fn parse_status(v: &Value) -> Vec<SeatInfo> {
@@ -682,9 +686,9 @@ mod tests {
         }});
         let seats = parse_status(&v);
         let names: Vec<_> = seats.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["owner", "claude", "grok"], "hidden codex and OFF_CORE alice are left out");
+        assert_eq!(names, ["owner", "claude", "alice", "grok"], "hidden codex is left out; alice stays in the feed, pinned by t208");
         assert_eq!(seats[0].shown, "ready", "state stands in when shown is missing");
-        assert_eq!(seats[2].waiting, 12);
+        assert_eq!(seats[3].waiting, 12);
     }
 
     #[test]
