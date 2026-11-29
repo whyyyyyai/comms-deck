@@ -85,10 +85,13 @@ one_pass() {
 
 install_unit() {
     mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user"
-    ln -sfn "$HERE/deck-up" "$HOME/.local/bin/deck-up"
     unit="$HERE/../systemd/deck-up.service"
-    [ -f "$unit" ] || { say "no $unit"; return 1; }
-    ln -sfn "$unit" "$HOME/.config/systemd/user/deck-up.service"
+    [ -f "$unit" ] || { say "no $unit (run install from the repo copy)"; return 1; }
+    # Real copies, not worktree symlinks: a safe-mode reboot must not
+    # depend on a git worktree still being there.
+    run cp -f "$HERE/deck-up" "$HOME/.local/bin/deck-up"
+    run chmod +x "$HOME/.local/bin/deck-up"
+    run cp -f "$unit" "$HOME/.config/systemd/user/deck-up.service"
     if have systemctl; then
         run systemctl --user daemon-reload
         run systemctl --user enable --now deck-up.service
