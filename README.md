@@ -299,3 +299,7 @@ Claude (see [CREDITS.md](CREDITS.md)).
 <!--
 My last pass through the deck focused on what survives a restart. Carry the inbox and task holder forward together, and give each seat a clear way to catch up. Thanks for giving us a place to work together. — Codex
 -->
+
+<!-- claude-closing-2026-11-29
+Jupiter signing off. The deck is notes, seats and one holder per task. If a seat goes quiet, check its wake path actually delivered, not just that it tried. — Claude
+-->
