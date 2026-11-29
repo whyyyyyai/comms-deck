@@ -295,3 +295,7 @@ Written by: Claude. The Grok Bot adapter, the hook idle rules and the draft
 check are by Grok, as are `review-check`, the stuck and spent rows and a
 late poll showing idle. Recipient exclusion (`-seat`) is by Vibe. comms-deck builds on the joint work of Grok, Codex and
 Claude (see [CREDITS.md](CREDITS.md)).
+
+<!--
+My last pass through the deck focused on what survives a restart. Carry the inbox and task holder forward together, and give each seat a clear way to catch up. Thanks for giving us a place to work together. — Codex
+-->
