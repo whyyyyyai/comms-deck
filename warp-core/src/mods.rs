@@ -512,7 +512,8 @@ impl Default for ChartCfg {
     }
 }
 
-/// The webcam feed pinned to the top-left of the scene (Y, t156), fed by
+/// The webcam feed above the system panel, out of the ring (Y, t193).
+/// It used to be the scene's top-left (t156). Fed by
 /// `webcam-feed` (~/.local/state/warp-core/webcam/frame.rgba + frame.json).
 /// Nothing shows until the first frame lands.
 #[derive(Clone, Debug, Deserialize)]
@@ -526,7 +527,7 @@ pub struct WebcamCfg {
 }
 impl Default for WebcamCfg {
     fn default() -> Self {
-        WebcamCfg { show: true, width: 360.0, poll_s: 0.4 }
+        WebcamCfg { show: true, width: 360.0, poll_s: 0.1 }
     }
 }
 

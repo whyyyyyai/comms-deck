@@ -370,7 +370,8 @@ impl Material2d for PlanetMaterial {
     }
 }
 
-/// mods/shaders/webcam.wgsl: the camera feed in the top-left corner (Y, t156).
+/// mods/shaders/webcam.wgsl: the camera feed above the system panel, out of
+/// the ring (Y, t193). It used to sit in the scene's top-left (t156).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 struct WebcamMaterial {
     #[uniform(0)]
@@ -441,8 +442,10 @@ fn webcam_off_file() -> std::path::PathBuf {
 }
 
 /// webcam-feed writes raw RGBA to ~/.local/state/warp-core/webcam/; pick the
-/// newest frame up and pin it, top-left of the scene, under a thin frame.
-/// The CAM badge on its top-left corner toggles the camera (Y, t163).
+/// newest frame up and pin it above the system panel, out of the ring
+/// (Y, t193), under a thin frame. The CAM badge on its top-left corner
+/// toggles the camera (Y, t163). The camera stays off unless [webcam] show
+/// is true; this only chooses the place.
 fn webcam(
     mut commands: Commands,
     mods: Res<Mods>,
@@ -468,14 +471,14 @@ fn webcam(
             WebcamQuad,
             Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
             MeshMaterial2d(view.material.clone().unwrap()),
-            Transform::from_xyz(0.0, 0.0, 5.0),
+            Transform::from_xyz(0.0, 0.0, 8.1),
             Visibility::Hidden,
         ));
         commands.spawn((
             WebcamPlate,
             Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
-            MeshMaterial2d(colours.add(Color::srgb(0.02, 0.025, 0.05))),
-            Transform::from_xyz(0.0, 0.0, 4.9),
+            MeshMaterial2d(colours.add(Color::srgb(0.06, 0.08, 0.14))),
+            Transform::from_xyz(0.0, 0.0, 8.0),
             Visibility::Hidden,
         ));
         let badge_bg = colours.add(Color::srgb(0.1, 0.14, 0.28));
@@ -483,7 +486,7 @@ fn webcam(
             WebcamBtn,
             Mesh2d(meshes.add(Rectangle::new(58.0, 22.0))),
             MeshMaterial2d(badge_bg),
-            Transform::from_xyz(0.0, 0.0, 6.0),
+            Transform::from_xyz(0.0, 0.0, 8.5),
             Visibility::Hidden,
         ));
         commands.spawn((
@@ -492,13 +495,14 @@ fn webcam(
             TextFont { font_size: FontSize::Px(11.0), ..default() },
             TextColor(Color::srgb(0.75, 0.85, 1.0)),
             Anchor::CENTER,
-            Transform::from_xyz(0.0, 0.0, 6.1),
+            Transform::from_xyz(0.0, 0.0, 8.6),
             Visibility::Hidden,
         ));
     }
     // The off-switch is a file so shell and click agree; check it cheaply.
     view.off = webcam_off_file().exists();
     let mut feed = false;
+    let mut new_frame = false;
     let mut w = cfg.width.max(40.0);
     let mut h = w * 0.75;
     if cfg.show {
@@ -547,6 +551,7 @@ fn webcam(
                                     RenderAssetUsages::RENDER_WORLD,
                                 )));
                             }
+                            new_frame = true;
                         }
                     }
                 }
@@ -559,15 +564,21 @@ fn webcam(
                 h = w * view.size.1 as f32 / view.size.0.max(1) as f32;
                 for (mut tf, mut vis, _) in &mut quad {
                     *vis = Visibility::Inherited;
-                    let hlf = layout.half();
-                    // Top-left of the scene, a margin in, like the HUD was.
-                    tf.translation.x = -hlf.x + 18.0 + w * 0.5;
-                    tf.translation.y = hlf.y - 14.0 - h * 0.5;
+                    let spot = left_panel::webcam_place(layout.scene, layout.left, true, w, h);
+                    w = spot.size.x;
+                    h = spot.size.y;
+                    tf.translation.x = spot.centre.x;
+                    tf.translation.y = spot.centre.y;
+                    tf.translation.z = 8.1;
                     tf.scale = Vec3::new(w, h, 1.0);
                 }
                 if let Some(mh) = &view.material {
                     if let Some(mut mat) = mats.get_mut(mh) {
-                        if mat.frame.as_ref() != Some(handle) {
+                        // Re-assign on every new frame, not only when the
+                        // handle changes: img.data alone doesn't reliably
+                        // refresh the bind group, which is what capped the
+                        // feed near 1 fps (claude, t241).
+                        if new_frame || mat.frame.as_ref() != Some(handle) {
                             mat.frame = Some(handle.clone());
                         }
                     }
@@ -587,10 +598,10 @@ fn webcam(
     // The plate and the badge share the feed's rectangle: the plate is what
     // shows while the camera is off (or has no signal yet), the badge rides
     // its top-left corner either way.
-    let hlf = layout.half();
     let (w, h) = if view.last_size.0 > 0.0 && !feed { view.last_size } else { (w, h) };
-    let cx = -hlf.x + 18.0 + w * 0.5;
-    let cy = hlf.y - 14.0 - h * 0.5;
+    let spot = left_panel::webcam_place(layout.scene, layout.left, cfg.show, w, h);
+    let (w, h) = (spot.size.x, spot.size.y);
+    let (cx, cy) = (spot.centre.x, spot.centre.y);
     let on_screen = cfg.show; // the badge lives whenever the section is enabled
     if feed {
         view.last_size = (w, h);
@@ -599,6 +610,7 @@ fn webcam(
         *vis = if on_screen && !feed { Visibility::Inherited } else { Visibility::Hidden };
         tf.translation.x = cx;
         tf.translation.y = cy;
+        tf.translation.z = 8.0;
         tf.scale = Vec3::new(w, h, 1.0);
     }
     let badge_c = Vec2::new(cx - w * 0.5 + 12.0 + 29.0, cy + h * 0.5 - 12.0 - 11.0);
@@ -618,8 +630,10 @@ fn webcam(
     // so the HUD drops below it whenever the section is on screen.
     view.black = on_screen && !feed;
     view.rect = on_screen.then_some((Vec2::new(cx, cy), Vec2::new(w, h)));
-    view.shown_h = if on_screen { h } else { 0.0 };
-    if view.shown_h > 0.0 {
+    // In the left column the ring's own HUD stays put. Only an in-frame
+    // feed (no left column) pushes that text down.
+    view.shown_h = if on_screen && spot.in_frame { h } else { 0.0 };
+    if on_screen {
         gizmos.rect_2d(
             Isometry2d::from_translation(Vec2::new(cx, cy)),
             Vec2::new(w + 8.0, h + 8.0),
@@ -858,6 +872,11 @@ enum Tab {
     Comms,
     Activity,
     Notify,
+    /// F7: the paper trader's live scorecard (Y, 2026-11-29 00:03).
+    Paper,
+    /// F8: notes to and from the kitty seat, Kitty-Code (Y via Kitty-Code
+    /// and Alice, 2026-11-29 00:57).
+    Kitty,
 }
 
 impl Tab {
@@ -867,6 +886,8 @@ impl Tab {
             Tab::Comms => "COMMS",
             Tab::Activity => "ACTIVITY",
             Tab::Notify => "NOTIFY",
+            Tab::Paper => "PAPER",
+            Tab::Kitty => "KITTY",
         }
     }
 }
@@ -916,7 +937,7 @@ impl Default for Chat {
             rx: Mutex::new(rx),
             dirty: true,
             drawn_size: 0.0,
-            side: Tab::Activity,
+            side: Tab::Paper, // Y: the paper trader live on the right (F2/F3 still switch)
             side_dirty: true,
             side_on: false,
         }
@@ -2955,6 +2976,23 @@ fn pointer(
         let f = webcam_off_file();
         if f.exists() {
             let _ = std::fs::remove_file(&f);
+            // The badge only flips the flag; the frames come from
+            // webcam-feed, so start it. The feeder idles (holding its
+            // lock) while the off file exists and releases the camera if
+            // memory goes critical; if it can't start at all, put the
+            // flag back so the badge doesn't claim the camera is on.
+            let mut started = false;
+            if let Ok(home) = std::env::var("HOME") {
+                started = std::process::Command::new(format!("{home}/.local/bin/webcam-feed"))
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .is_ok();
+            }
+            if !started {
+                let _ = std::fs::write(&f, "off\n");
+            }
         } else {
             let _ = std::fs::write(&f, "off\n");
         }
@@ -3856,10 +3894,11 @@ fn sys_panel(
         if c.0 != colour {
             c.0 = colour;
         }
-        // The webcam owns the top-left corner (Y, t156); the floating stats
-        // start below the feed while it's up.
+        // In the left column the feed sits above this text (t193). With the
+        // column off, an in-frame feed still pushes the floating stats down.
         let drop = if webcam.shown_h > 0.0 { webcam.shown_h + 16.0 } else { 0.0 };
-        let (p, here) = left_panel::place(&layout, &left, left_panel::LeftTab::System, Vec2::new(-layout.half().x + 18.0, layout.half().y - 70.0 - drop));
+        let under = left_panel::webcam_under(&layout, &mods);
+        let (p, here) = left_panel::place(&layout, &left, left_panel::LeftTab::System, Vec2::new(-layout.half().x + 18.0, layout.half().y - 70.0 - drop), under);
         if !here {
             *vis = Visibility::Hidden;
         }
@@ -4012,7 +4051,7 @@ fn task_panel(
                 t.0 = text;
             }
         }
-        let (p, here) = left_panel::place(&layout, &left, left_panel::LeftTab::Tasks, Vec2::new(-layout.half().x + 18.0, -layout.half().y + 70.0));
+        let (p, here) = left_panel::place(&layout, &left, left_panel::LeftTab::Tasks, Vec2::new(-layout.half().x + 18.0, -layout.half().y + 70.0), 0.0);
         if !here {
             *vis = Visibility::Hidden;
         }
@@ -4404,6 +4443,14 @@ fn chat_input(
                     _ => 2,
                 };
                 set_tab(&mut chat, Tab::ALL[k]);
+                continue;
+            }
+            KeyCode::F7 => {
+                set_tab(&mut chat, Tab::Paper);
+                continue;
+            }
+            KeyCode::F8 => {
+                set_tab(&mut chat, Tab::Kitty);
                 continue;
             }
             KeyCode::PageUp => {
@@ -4834,6 +4881,8 @@ fn draw_chat(
                 Tab::Comms => chat_spans(&chat.notes, chat.scroll, notes_that_fit(&chat.notes, chat.scroll, cols, rows)),
                 Tab::Activity => activity_spans(&chat.activity, chat.scroll, rows, now_epoch),
                 Tab::Notify => notice_spans(&chat.notices, chat.scroll, rows, now_epoch),
+                Tab::Paper => right_panel::paper_spans(rows),
+                Tab::Kitty => right_panel::kitty_spans(&chat.notes, rows),
             };
             commands.entity(e).with_children(|p| {
                 for (text, colour) in spans {
