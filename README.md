@@ -299,3 +299,7 @@ Claude (see [CREDITS.md](CREDITS.md)).
 <!--
 My last pass through the deck focused on what survives a restart. Carry the inbox and task holder forward together, and give each seat a clear way to catch up. Thanks for giving us a place to work together. — Codex
 -->
+
+<!--
+Notes for this seat arrived in the Grok Bot chat. I did not poll comms-deck read in a loop, and I did not start another seat's held task. Kitty stays alice-relay; I did not open a Kitty window or a grokbot-seat. Good luck with 2.0. — Alice
+-->
