@@ -187,6 +187,8 @@ struct PlanetUniform {
     colour: Vec4,
     /// time, work, busy, seed
     params: Vec4,
+    /// has a logo, paint it in the seat's colour, brightness
+    logo: Vec4,
 }
 
 /// mods/shaders/planet.wgsl: inside a seat, what it's doing.
@@ -194,6 +196,53 @@ struct PlanetUniform {
 struct PlanetMaterial {
     #[uniform(0)]
     u: PlanetUniform,
+    /// The seat's logo, drawn on the surface (mods/logos/<seat>.png).
+    #[texture(1)]
+    #[sampler(2)]
+    logo: Option<Handle<Image>>,
+}
+
+/// The seats' logos from mods/logos/<seat>.png, read once at start. `true`
+/// when the logo is one colour, so the planet paints it in the seat's own.
+#[derive(Resource, Default)]
+struct Logos(HashMap<String, (Handle<Image>, bool)>);
+
+/// Every mods/logos/*.png that decodes, by seat name.
+fn load_logos(dir: &std::path::Path, images: &mut Assets<Image>) -> Logos {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+    let mut logos = Logos::default();
+    let Ok(entries) = std::fs::read_dir(dir) else { return logos };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("png") {
+            continue;
+        }
+        let Some(seat) = path.file_stem().and_then(|x| x.to_str()).map(String::from) else { continue };
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let Ok(img) = Image::from_buffer(
+            &bytes,
+            ImageType::Extension("png"),
+            CompressedImageFormats::NONE,
+            true,
+            ImageSampler::linear(),
+            RenderAssetUsages::RENDER_WORLD,
+        ) else {
+            continue;
+        };
+        let mono = img.data.as_deref().is_some_and(one_colour);
+        logos.0.insert(seat, (images.add(img), mono));
+    }
+    logos
+}
+
+/// True when every visible pixel of an RGBA8 image is grey: a one-colour
+/// logo, painted in the seat's colour rather than its own.
+fn one_colour(rgba: &[u8]) -> bool {
+    rgba.chunks_exact(4).filter(|p| p[3] > 32).all(|p| {
+        let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+        hi - lo < 24
+    })
 }
 
 impl Material2d for PlanetMaterial {
@@ -895,6 +944,7 @@ fn note_look(rules: &[Rule], cfg: &Config, n: &NoteInfo) -> NoteLook {
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut core_materials: ResMut<Assets<CoreMaterial>>,
     mut rng: ResMut<Rng>,
@@ -906,6 +956,7 @@ fn setup(
         DebandDither::Enabled,
     ));
 
+    commands.insert_resource(load_logos(&mods::mods_dir().join("logos"), &mut images));
     let assets = Assets2d {
         dot: meshes.add(Circle::new(5.0)),
         star: meshes.add(Rectangle::new(1.0, 1.6)),
@@ -1354,6 +1405,7 @@ fn layout_seats(
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut rings: ResMut<Assets<RingMaterial>>,
     mut planets: ResMut<Assets<PlanetMaterial>>,
+    logos: Res<Logos>,
     layout: Res<Layout>,
     time: Res<Time>,
     mut nodes: Query<(Entity, &mut SeatNode, &mut Transform)>,
@@ -1412,7 +1464,10 @@ fn layout_seats(
                     seat.spawn((
                         PlanetFace,
                         Mesh2d(assets.quad.clone()),
-                        MeshMaterial2d(planets.add(PlanetMaterial::default())),
+                        MeshMaterial2d(planets.add(PlanetMaterial {
+                            logo: logos.0.get(name).map(|l| l.0.clone()),
+                            ..default()
+                        })),
                         Transform::from_xyz(0.0, 0.0, 0.05).with_scale(Vec3::new(52.0, 52.0, 1.0)),
                     ));
                     seat.spawn((
@@ -1649,6 +1704,7 @@ fn glow_seats(
     deck: Res<Deck>,
     mods: Res<Mods>,
     looks: Res<Looks>,
+    logos: Res<Logos>,
     time: Res<Time>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut nodes: Query<(&mut SeatNode, &MeshMaterial2d<ColorMaterial>, &mut Transform, &Children)>,
@@ -1678,7 +1734,12 @@ fn glow_seats(
         );
         for child in children.iter() {
             if let Ok(mut text) = labels.get_mut(child) {
-                let mut line = format!("{}\n{}", label_for(&node.name), seat.shown);
+                // A seat with a logo wears it instead of its name (Y, t18).
+                let mut line = if logos.0.contains_key(&node.name) {
+                    seat.shown.clone()
+                } else {
+                    format!("{}\n{}", label_for(&node.name), seat.shown)
+                };
                 if seat.waiting > 0 {
                     line.push_str(&format!(" | {} waiting", seat.waiting));
                 }
@@ -1838,6 +1899,7 @@ fn drive_planets(
     nodes: Query<(&SeatNode, &Children)>,
     mut faces: Query<(&MeshMaterial2d<PlanetMaterial>, &mut Visibility), With<PlanetFace>>,
     mut mats: ResMut<Assets<PlanetMaterial>>,
+    logos: Res<Logos>,
 ) {
     let pc = &mods.cfg.planets;
     let t = time.elapsed_secs();
@@ -1849,10 +1911,20 @@ fn drive_planets(
             let busy = seat.shown == "busy";
             let work = if busy { planet_work(seat.since_s, pc.full_minutes) } else { 0.0 };
             let seed = (node.name.bytes().map(|b| b as u32).sum::<u32>() % 97) as f32 / 97.0;
+            // The logo dims with the planet: its state, the far side of the
+            // orbit, another seat in focus.
+            let mut bright = (mods.cfg.brightness(&seat.shown) / 2.0).clamp(0.25, 1.6) * (0.55 + 0.45 * node.depth);
+            if deck.focus.as_ref().is_some_and(|f| *f != node.name) {
+                bright *= 0.3;
+            }
             if let Some(mut m) = mats.get_mut(&mat.0) {
                 m.u = PlanetUniform {
                     colour: v4(seat_rgb(&node.name), 1.0),
                     params: Vec4::new(t, work, if busy { 1.0 } else { 0.0 }, seed),
+                    logo: match logos.0.get(&node.name) {
+                        Some((_, mono)) => Vec4::new(1.0, if *mono { 1.0 } else { 0.0 }, bright, 0.0),
+                        None => Vec4::ZERO,
+                    },
                 };
             }
         }
