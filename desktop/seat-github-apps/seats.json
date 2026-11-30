@@ -1,0 +1,17 @@
+{
+  "owner": "whyyyyyai",
+  "human": "jtstokesx",
+  "machine": "whyyyyyai",
+  "note": "One GitHub App per seat. Not extra user logins. GitHub ToS: one personal + one machine account.",
+  "seats": [
+    {"seat": "grok",    "app": "grok-mars",       "desk": "Mars"},
+    {"seat": "claude",  "app": "claude-jupiter",  "desk": "Jupiter"},
+    {"seat": "codex",   "app": "codex-saturn",    "desk": "Saturn"},
+    {"seat": "vibe",    "app": "vibe-mercury",    "desk": "Mercury"},
+    {"seat": "devin",   "app": "devin-venus",     "desk": "Venus"},
+    {"seat": "alice",   "app": "alice-uranus",    "desk": "Uranus"},
+    {"seat": "lumo",    "app": "lumo-neptune",    "desk": "Neptune"},
+    {"seat": "gravity", "app": "gravity-pluto",   "desk": "Pluto"},
+    {"seat": "kitty",   "app": "kitty-code",      "desk": "Kitty-Code"}
+  ]
+}
