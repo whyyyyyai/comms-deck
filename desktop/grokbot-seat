@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# grokbot-seat: run one Grok Bot app instance per agent seat (Y, t130).
+#
+# The stock `grok-bot` wrapper reads $XDG_CONFIG_HOME/grok-bot-flags.conf,
+# so pointing XDG_CONFIG_HOME at a per-seat dir gives each instance its own
+# profile (~/.config/grok-bot-<seat>/"Grok Bot") and its own CDP port —
+# verified 2026-11-28: two instances ran side by side on 9222 and 9224.
+#
+#   grokbot-seat <seat>            start (or show) that seat's instance
+#   grokbot-seat <seat> --stop     stop it
+#   grokbot-seat <seat> --force    start even if memory headroom is low
+#   grokbot-seat --list            every registered seat and its port
+#
+# Ports live in ~/.local/state/grokbot-seats/<seat>.port, allocated from
+# 9300 up. Each profile still needs its own sign-in/bot inside the app —
+# this only gives it a private window and debugger address.
+#
+# Memory guard (vibe, t130): one Electron instance costs 200-400 MB RSS,
+# and launching the per-seat fleet at low headroom OOM'd this box twice on
+# 2026-11-29 (helper-bot's gauge was warn/red both times). The launcher
+# refuses to start below 1.5 GB MemAvailable or 64 free 128 KB blocks —
+# the helper-bot warn level — unless --force is given.
+#
+# Written by: devin
+# Tracked in comms-deck at desktop/grokbot-seat (2026-11-29, t248 safe-mode
+# prep, committed by vibe): before this it lived only in ~/.local/bin, so a
+# fresh clone or a rebuilt machine would not have it. Install with:
+#   install -m755 desktop/grokbot-seat ~/.local/bin/grokbot-seat
+# Memory guard added by vibe (t130, 2026-11-30).
+
+set -euo pipefail
+
+STATE="$HOME/.local/state/grokbot-seats"
+BASE=9300
+# Memory guard thresholds: refuse below these (helper-bot warn level is
+# 900 MB / 64 blocks; an Electron instance needs more than that on top).
+GUARD_AVAIL_KB=1536000   # 1.5 GB MemAvailable
+GUARD_BLOCKS=64          # free 128 KB+ blocks (order >= 5)
+mkdir -p "$STATE"
+
+port_of() { cat "$STATE/$1.port" 2>/dev/null || true; }
+
+mem_blocks() {
+    # Free blocks of order >= 5 (128 KB), summed over zones — the same
+    # quantity helper-bot's gauge watches (its warn level is 64).
+    awk '/zone/ {
+        for (i = 1; i <= NF; i++) if ($i == "zone") {
+            for (j = i + 2; j <= NF; j++) {
+                o = j - i - 2
+                if (o >= 5) t += $j * 2 ^ (o - 5)
+            }
+        }
+    } END { print t + 0 }' /proc/buddyinfo 2>/dev/null || echo 0
+}
+
+mem_guard() {
+    # $1 = seat, $2 = "--force" or empty. Refuses to launch at low headroom.
+    [ "${2:-}" = "--force" ] && return 0
+    local avail_kb blocks
+    avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+    blocks=$(mem_blocks)
+    if [ "$avail_kb" -lt "$GUARD_AVAIL_KB" ] || [ "$blocks" -lt "$GUARD_BLOCKS" ]; then
+        echo "refusing to start $1: memory headroom low (MemAvailable $((avail_kb / 1024)) MB, $blocks free 128KB blocks; guard is $((GUARD_AVAIL_KB / 1024)) MB / $GUARD_BLOCKS)." >&2
+        echo "An Electron instance costs 200-400 MB and this box OOM'd at this level on 2026-11-29. Free RAM first, or pass --force to override." >&2
+        return 1
+    fi
+}
+
+alloc_port() {
+    local p used
+    used=" $(cat "$STATE"/*.port 2>/dev/null | tr '\n' ' ') "
+    for p in $(seq "$BASE" $((BASE + 200))); do
+        # skip ports already handed out (the .port files hold bare numbers)
+        case "$used" in *" $p "*) continue ;; esac
+        # and ports already bound on loopback
+        if curl -s --max-time 0.3 "http://127.0.0.1:$p/json/version" >/dev/null 2>&1; then
+            continue
+        fi
+        echo "$p"; return
+    done
+    echo "no free port above $BASE" >&2; return 1
+}
+
+seat_dir() { echo "$HOME/.config/grok-bot-$1"; }
+
+cmd_list() {
+    for f in "$STATE"/*.port; do
+        [ -e "$f" ] || continue
+        local seat port
+        seat=$(basename "$f" .port); port=$(cat "$f")
+        local up=down
+        curl -s --max-time 0.3 "http://127.0.0.1:$port/json/version" >/dev/null 2>&1 && up=up
+        printf '%-12s port %-6s %s\n' "$seat" "$port" "$up"
+    done
+}
+
+seat="${1:-}"; shift || true
+case "$seat" in
+    --list) cmd_list; exit 0 ;;
+    ""|-h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+esac
+
+if [ "${1:-}" = "--stop" ]; then
+    port=$(port_of "$seat")
+    [ -n "$port" ] || { echo "no instance registered for $seat" >&2; exit 1; }
+    # The browser-level websocket closes the instance; pkill by user-data-dir is
+    # the fallback for a wedged debugger.
+    pid=$(pgrep -f "user-data-dir=$HOME/.config/grok-bot-$seat" | head -1 || true)
+    [ -n "$pid" ] && kill "$pid" && echo "stopped $seat (pid $pid)" || echo "nothing running for $seat"
+    exit 0
+fi
+
+# Memory guard before anything is launched (t130).
+mem_guard "$seat" "${1:-}" || exit 1
+
+port=$(port_of "$seat")
+if [ -z "$port" ]; then
+    port=$(alloc_port)
+    echo "$port" > "$STATE/$seat.port"
+fi
+
+cfg="$(seat_dir "$seat")"
+mkdir -p "$cfg"
+printf -- '--remote-debugging-port=%s\n' "$port" > "$cfg/grok-bot-flags.conf"
+
+if curl -s --max-time 0.3 "http://127.0.0.1:$port/json/version" >/dev/null 2>&1; then
+    echo "$seat already up on 127.0.0.1:$port"
+    exit 0
+fi
+
+# The wrapper honours XDG_CONFIG_HOME for both the flags file and the
+# Electron user-data dir, so this instance can't see the main profile.
+XDG_CONFIG_HOME="$cfg" nohup "$HOME/.local/bin/grok-bot" \
+    > "$HOME/.local/state/grokbot-seats/$seat.log" 2>&1 &
+echo "started $seat on 127.0.0.1:$port (profile $cfg)"
